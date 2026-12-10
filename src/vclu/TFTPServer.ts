@@ -30,6 +30,11 @@ export class TFTPServer {
   private readonly _mode: TFTPServerMode;
   private _socket: dgram.Socket | null = null;
   private _port: number;
+  /**
+   * Only this host may read or write files (firmware clu_tftp_enable(true, peer): the host that
+   * sent req_start_ftp / req_diagnostic_refresh); null serves everyone.
+   */
+  allowedPeerAddress: string | null = null;
 
   constructor(
     rootDirectory: string,
@@ -71,6 +76,10 @@ export class TFTPServer {
   private _onRequest(message: Buffer, remoteAddr: string, remotePort: number): void {
     if (message.length < 4) return;
     const opcode = message.readUInt16BE(0);
+    if ((opcode === PKT_RRQ || opcode === PKT_WRQ) && this.allowedPeerAddress !== null && remoteAddr !== this.allowedPeerAddress) {
+      this._errorTo(remoteAddr, remotePort, ERR_ACCESS, 'access denied');
+      return;
+    }
 
     if (opcode === PKT_RRQ) {
       if (this._mode === 'PUT_ONLY') {

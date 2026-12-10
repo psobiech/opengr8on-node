@@ -72,8 +72,8 @@ describe('Server UDP end to end', { timeout: 120_000 }, () => {
   });
 
   it('answers req_start_ftp and req_tftp_stop with resp:OK', async () => {
-    // The server binds TFTP to port 69; without the privilege that fails, is only logged, and the
-    // answer is still resp:OK (current behaviour, see 3.6).
+    // The test server serves TFTP on a free port (tftpPort 0). The firmware answers resp:OK
+    // whether or not TFTP could start.
     const projectKeyClient = createCluClient(projectKey);
     try {
       assert.equal(await projectKeyClient.startTFTPdServer(), true);

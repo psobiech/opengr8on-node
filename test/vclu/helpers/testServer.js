@@ -54,6 +54,7 @@ export async function startTestServer(aDriveFiles, { stateFiles = {}, serverOpti
     stateDirectory,
     localAddress: LOCAL_ADDRESS,
     port,
+    tftpPort: 0, // port 69 needs the privilege to bind it
     deviceConfig: { ...DEVICE_CONFIG },
     projectKey: projectKey.getSecretKey(),
     projectIV: projectKey.getIV(),

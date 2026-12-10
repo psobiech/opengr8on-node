@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { tmpdir } from 'node:os';
-import { mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TFTPServer, TFTP_DEFAULT_PORT } from '../../dist/vclu/TFTPServer.js';
 
@@ -166,6 +166,23 @@ describe('TFTPServer', () => {
         assert.equal(errCode(err), 2);
       } finally {
         modeServer.stop();
+      }
+    });
+
+    it('allowedPeerAddress: other hosts get error code 2, the allowed one is served', async () => {
+      const peerServer = new TFTPServer(tmpRoot, 0);
+      await peerServer.start();
+      try {
+        peerServer.allowedPeerAddress = '127.0.0.2'; // the test client sends from 127.0.0.1
+        const readError = await tftpGet(peerServer.port, 'readable.txt').catch((error) => error);
+        assert.equal(errCode(readError), 2);
+        const writeError = await tftpPut(peerServer.port, 'other.txt', Buffer.from('data')).catch((error) => error);
+        assert.equal(errCode(writeError), 2);
+        assert.equal(existsSync(join(tmpRoot, 'other.txt')), false);
+        peerServer.allowedPeerAddress = '127.0.0.1';
+        assert.equal((await tftpGet(peerServer.port, 'readable.txt')).toString(), 'data');
+      } finally {
+        peerServer.stop();
       }
     });
 

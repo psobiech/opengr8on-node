@@ -37,6 +37,8 @@ export interface ServerOptions {
    */
   listenAddress?: string;
   port?: number;
+  /** TFTP port (default 69, which needs the privilege to bind it). */
+  tftpPort?: number;
   /** a:\CONFIG.JSON contents: serial number, MAC and the hardware / firmware identity. */
   deviceConfig: CLUDeviceConfig;
   projectKey: Buffer;
@@ -96,7 +98,7 @@ export class Server {
       setupWindow: this._setupWindow,
       lua: this._luaHost,
       tftp: {
-        enable: () => this._startTftp(),
+        enable: (peerAddress) => this._startTftp(peerAddress),
         disable: () => this._stopTftp(),
       },
       localAddressTowards: (peerAddress) => this._localAddressTowards(peerAddress),
@@ -206,9 +208,14 @@ export class Server {
     }
   }
 
-  private async _startTftp(): Promise<void> {
-    if (this._tftpServer != null) return;
-    this._tftpServer = new TFTPServer(this._options.rootDirectory, undefined, undefined, this._logger.tagged('tftp'));
+  /** Serve TFTP to @p peerAddress only; a later request moves it to the new requester. */
+  private async _startTftp(peerAddress: string): Promise<void> {
+    if (this._tftpServer != null) {
+      this._tftpServer.allowedPeerAddress = peerAddress;
+      return;
+    }
+    this._tftpServer = new TFTPServer(this._options.rootDirectory, this._options.tftpPort, undefined, this._logger.tagged('tftp'));
+    this._tftpServer.allowedPeerAddress = peerAddress;
     try {
       await this._tftpServer.start();
       this._serverLog.info(`TFTP server started on port ${this._tftpServer.port}`);

@@ -10,6 +10,7 @@ import type {
 import { CluState, LogLevel, UNWIND_REQUEST, UnwindRequest, WAKE_COUNTER, WAKE_WORD_COUNT } from './LuaBridgeMessages.js';
 import { DEFAULT_MEMORY_LIMIT_BYTES } from './lua-wasm/LuaVm.js';
 import { VirtualClock } from '../clock/VirtualClock.js';
+import { Logger } from '../log/Logger.js';
 
 const WORKER_SCRIPT = new URL('./LuaRuntime.worker.js', import.meta.url);
 /**
@@ -35,8 +36,8 @@ export interface LuaHostOptions {
   clock?: VirtualClock;
   /** clientReport body to send to address:port (firmware cfg.report). */
   onReport(address: string, port: number, body: string): void;
-  /** Lua and runtime log lines (default: console). */
-  onLog?(level: LogLevelValue, tag: string, text: string): void;
+  /** Lua and runtime log lines (default: a console Logger). */
+  logger?: Logger;
   /** SetDateTime in the VM moved the clock (already applied to `clock`): persist the offset. */
   onClockSet?(offsetMilliseconds: number): void;
 }
@@ -63,9 +64,11 @@ export class LuaHost {
   private readonly _waitingCalls: PendingCall[] = [];
   private _halting = false;
   readonly clock: VirtualClock;
+  private readonly _logger: Logger;
 
   constructor(private readonly _options: LuaHostOptions) {
     this.clock = _options.clock ?? new VirtualClock();
+    this._logger = _options.logger ?? new Logger();
   }
 
   get cluState(): CluStateValue {
@@ -224,14 +227,6 @@ export class LuaHost {
   }
 
   private _log(level: LogLevelValue, text: string, tag = 'lua_host'): void {
-    if (this._options.onLog !== undefined) {
-      this._options.onLog(level, tag, text);
-      return;
-    }
-    const line = `[${tag}] ${text}`;
-    if (level === LogLevel.error) console.error(line);
-    else if (level === LogLevel.warning) console.warn(line);
-    else if (level === LogLevel.debug) console.debug(line);
-    else console.info(line);
+    this._logger.log(level, tag, text);
   }
 }

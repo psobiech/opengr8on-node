@@ -10,6 +10,7 @@
  * Message types are added with the services that need them (2.5 table).
  */
 import type { MessagePort } from 'node:worker_threads';
+import type { LogLevelValue } from '../log/Logger.js';
 
 /** Indices into the Int32Array over LuaRuntimeWorkerData.wakeWords. */
 export const WAKE_COUNTER = 0;
@@ -23,9 +24,7 @@ export const UnwindRequest = { none: 0, reload: 1, halt: 2 } as const;
 export const CluState = { starting: 0, ok: 1, emergency: 4 } as const;
 export type CluStateValue = (typeof CluState)[keyof typeof CluState];
 
-/** Firmware log levels (__clu.log, ESP_LOG). */
-export const LogLevel = { error: 1, warning: 2, info: 3, debug: 4 } as const;
-export type LogLevelValue = (typeof LogLevel)[keyof typeof LogLevel];
+export { LogLevel, type LogLevelValue } from '../log/Logger.js';
 
 export interface LuaRuntimeSettings {
   /** Host directory of drive a:\ (MAIN.LUA, OM.LUA, USER.LUA, EMERGNCY.LUA, STORAGE.DAT). */

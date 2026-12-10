@@ -49,9 +49,9 @@ export interface LuaVmOptions {
   host: LuaVmHost;
   /** Host directories visible to Lua; nothing else of the host file system is. */
   mounts?: readonly LuaMount[];
-  /** io.write / stdout and stderr of the VM (default: console). */
-  print?: (text: string) => void;
-  printErr?: (text: string) => void;
+  /** io.write / stdout and stderr of the VM. */
+  print: (text: string) => void;
+  printErr: (text: string) => void;
 }
 
 export interface LuaEvaluation {
@@ -93,8 +93,8 @@ export class LuaVm {
         call: (functionId, argumentsPointer, argumentsLength, resultPointerPointer) =>
           virtualMachine!._callHostFunction(functionId, argumentsPointer, argumentsLength, resultPointerPointer),
       },
-      print: options.print ?? ((text) => console.log(text)),
-      printErr: options.printErr ?? ((text) => console.error(text)),
+      print: options.print,
+      printErr: options.printErr,
     });
     virtualMachine = new LuaVm(module);
     installNameResolution(module);

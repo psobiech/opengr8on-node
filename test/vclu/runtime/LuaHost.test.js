@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LuaHost, LuaCallTimeoutError } from '../../../dist/vclu/runtime/LuaHost.js';
 import { VirtualClock } from '../../../dist/vclu/clock/VirtualClock.js';
+import { Logger, LogLevel } from '../../../dist/vclu/log/Logger.js';
 
 const SERIAL_NUMBER = 0x0abc1234;
 const CALL_TIMEOUT_MS = 3000;
@@ -187,7 +188,7 @@ async function startTestHost(aDriveFiles, hostOptions = {}) {
     aDriveDirectory,
     serialNumber: SERIAL_NUMBER,
     onReport: (address, port, body) => reports.push([address, port, body]),
-    onLog: (level, tag, text) => logLines.push({ level, tag, text }),
+    logger: new Logger({ level: LogLevel.debug, sinks: [(entry) => logLines.push(entry)] }),
     onClockSet: (offsetMilliseconds) => clockSets.push(offsetMilliseconds),
     ...hostOptions,
   });

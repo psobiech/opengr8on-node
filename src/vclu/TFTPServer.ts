@@ -2,6 +2,7 @@ import dgram from 'node:dgram';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync } from 'node:fs';
 import { dirname, normalize, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { Logger, type TaggedLogger } from './log/Logger.js';
 
 export const TFTP_DEFAULT_PORT = 69;
 
@@ -34,6 +35,7 @@ export class TFTPServer {
     rootDirectory: string,
     port = TFTP_DEFAULT_PORT,
     mode: TFTPServerMode = 'GET_AND_REPLACE',
+    private readonly _log: TaggedLogger = new Logger().tagged('tftp'),
   ) {
     this._rootDirectory = resolve(rootDirectory);
     this._port = port;
@@ -50,7 +52,7 @@ export class TFTPServer {
       socket.bind(this._port, () => {
         this._port = (socket.address() as { port: number }).port;
         socket.removeAllListeners('error');
-        socket.on('error', (error) => console.error('[TFTPServer] error:', error));
+        socket.on('error', (error) => this._log.error(`error: ${String(error)}`));
         socket.on('message', (message, remoteInfo) =>
           this._onRequest(message, remoteInfo.address, remoteInfo.port),
         );
@@ -131,7 +133,7 @@ export class TFTPServer {
     filePath: string,
     mode: string,
   ): Promise<void> {
-    const socket = await bindEphemeral();
+    const socket = await bindEphemeral(this._log);
     const send = (packetBuffer: Buffer) =>
       new Promise<void>((resolvePromise, rejectPromise) =>
         socket.send(packetBuffer, remotePort, remoteAddr, (sendError) => (sendError ? rejectPromise(sendError) : resolvePromise())));
@@ -170,7 +172,7 @@ export class TFTPServer {
         }
       }
     } catch (error) {
-      console.error(`[TFTPServer] sendFile error (${filePath}):`, error);
+      this._log.error(`sendFile error (${filePath}): ${String(error)}`);
       await send(errorPacket(ERR_UNDEFINED, 'server error')).catch(() => {/* ignore */});
     } finally {
       socket.close();
@@ -184,7 +186,7 @@ export class TFTPServer {
     filePath: string,
     mode: string,
   ): Promise<void> {
-    const socket = await bindEphemeral();
+    const socket = await bindEphemeral(this._log);
     const send = (packetBuffer: Buffer) =>
       new Promise<void>((resolvePromise, rejectPromise) =>
         socket.send(packetBuffer, remotePort, remoteAddr, (sendError) => (sendError ? rejectPromise(sendError) : resolvePromise())));
@@ -219,7 +221,7 @@ export class TFTPServer {
         if (opcode === PKT_ERROR) {
           const code = packet.readUInt16BE(2);
           const message = packet.subarray(4, packet.indexOf(0, 4)).toString('ascii');
-          console.error(`[TFTPServer] client error ${code}: ${message}`);
+          this._log.error(`client error ${code}: ${message}`);
           return;
         }
         if (opcode !== PKT_DATA) {
@@ -256,7 +258,7 @@ export class TFTPServer {
       renameSync(temporaryPath, filePath);
 
     } catch (error) {
-      console.error(`[TFTPServer] receiveFile error (${filePath}):`, error);
+      this._log.error(`receiveFile error (${filePath}): ${String(error)}`);
       await send(errorPacket(ERR_UNDEFINED, 'server error')).catch(() => {/* ignore */});
     } finally {
       socket.close();
@@ -276,13 +278,13 @@ function parseRequest(request: Buffer): { filename: string; mode: string } {
   return { filename, mode };
 }
 
-function bindEphemeral(): Promise<dgram.Socket> {
+function bindEphemeral(log: TaggedLogger): Promise<dgram.Socket> {
   return new Promise((resolvePromise, rejectPromise) => {
     const socket = dgram.createSocket('udp4');
     socket.once('error', rejectPromise);
     socket.bind(0, () => {
       socket.removeAllListeners('error');
-      socket.on('error', (error) => console.error('[TFTPServer] transfer socket error:', error));
+      socket.on('error', (error) => log.error(`transfer socket error: ${String(error)}`));
       resolvePromise(socket);
     });
   });

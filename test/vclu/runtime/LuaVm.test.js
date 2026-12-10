@@ -310,6 +310,8 @@ describe('LuaVm engine', () => {
         memoryLimitBytes: 4 * MEGABYTE,
         host: { monotonicMilliseconds: () => performance.now(), wallSeconds: () => 0, isUnwindRequested: () => false },
         mounts: [aDriveMount(driveDirectory)],
+        print: (text) => console.log(text),
+        printErr: (text) => console.error(text),
       });
     });
     after(() => {
@@ -414,6 +416,8 @@ async function createTestVm({ memoryLimitBytes = 4 * MEGABYTE, withDrive = false
       isUnwindRequested: () => host.unwindRequested,
     },
     mounts: driveDirectory ? [{ virtualPath: '/a', hostDirectory: driveDirectory }] : [],
+    print: (text) => console.log(text),
+    printErr: (text) => console.error(text),
   });
   return {
     vm,

@@ -6,6 +6,7 @@ import { TFTPServer } from './TFTPServer.js';
 import { LuaHost } from './runtime/LuaHost.js';
 import { VirtualClock } from './clock/VirtualClock.js';
 import { StateStore } from './config/StateStore.js';
+import { Logger, type TaggedLogger } from './log/Logger.js';
 
 import { CipherKey } from '../CipherKey.js';
 import { DiscoverCLUsCommand, hash as discoverHash } from '../commands/DiscoverCLUsCommand.js';
@@ -41,11 +42,15 @@ export interface ServerOptions {
   /** Device PIN (8 ASCII characters); the temporary key after discovery is derived from it. */
   pin: Buffer;
   privateKey?: Buffer;
+  /** Default: a console Logger stamped with the virtual clock. */
+  logger?: Logger;
 }
 
 export class Server {
   private readonly _opts: ServerOptions;
   private readonly _luaHost: LuaHost;
+  private readonly _logger: Logger;
+  private readonly _serverLog: TaggedLogger;
   private _projectCipherKey: InstanceType<typeof CipherKey>;
   private _temporaryIV: Buffer | null = null;
   private _unicastKeys: InstanceType<typeof CipherKey>[];
@@ -65,13 +70,18 @@ export class Server {
     this._broadcastKeys = [CipherKey.DEFAULT_BROADCAST, this._projectCipherKey];
 
     const stateStore = new StateStore(opts.stateDirectory);
+    const clock = new VirtualClock();
+    this._logger = opts.logger ?? new Logger({ wallMilliseconds: () => clock.wallMilliseconds() });
+    this._serverLog = this._logger.tagged('server');
+    clock.offsetMilliseconds = readClockOffset(stateStore, this._serverLog);
     // Lua runs MAIN.LUA from a:\ (firmware CLU_FS_ROOT "/a"), EMERGNCY.LUA after a failure.
     this._luaHost = new LuaHost({
       aDriveDirectory: resolve(opts.rootDirectory, 'a'),
       serialNumber: opts.serialNumber,
-      clock: new VirtualClock(readClockOffset(stateStore)),
+      clock,
+      logger: this._logger,
       onReport: (address, port, body) => this._sendReport(address, port, body),
-      onClockSet: (offsetMilliseconds) => writeClockOffset(stateStore, offsetMilliseconds),
+      onClockSet: (offsetMilliseconds) => writeClockOffset(stateStore, offsetMilliseconds, this._serverLog),
     });
   }
 
@@ -82,9 +92,7 @@ export class Server {
   async start(): Promise<void> {
     await this._luaHost.start();
     await this._bindSockets();
-    console.info(
-      `[Server] VCLU listening on ${this._opts.localAddress}:${this._opts.port ?? COMMAND_PORT}`,
-    );
+    this._serverLog.info(`VCLU listening on ${this._opts.localAddress}:${this._opts.port ?? COMMAND_PORT}`);
   }
 
   private async _bindSockets(): Promise<void> {
@@ -217,7 +225,7 @@ export class Server {
       // Unknown — send error
       this._sendEncrypted(usedKey, ErrorCommand.response().toBuffer(), fromAddr, fromPort);
     } catch (error) {
-      console.error('[Server] dispatch error:', error);
+      this._serverLog.error(`dispatch error: ${describeError(error)}`);
     }
   }
 
@@ -328,7 +336,7 @@ export class Server {
     if (this._responseSocket == null || this._closed) return;
     const encrypted: Buffer = key.encrypt(buf);
     this._responseSocket.send(encrypted, port, address, (err) => {
-      if (err) console.error('[Server] send error:', err);
+      if (err) this._serverLog.error(`send error: ${describeError(err)}`);
     });
   }
 
@@ -346,7 +354,7 @@ export class Server {
       };
       writeFileSync(keysPath, JSON.stringify(data), 'utf8');
     } catch (error) {
-      console.error('[Server] persist keys error:', error);
+      this._serverLog.error(`persist keys error: ${describeError(error)}`);
     }
   }
 
@@ -372,12 +380,12 @@ export class Server {
 
   private async _startTftp(): Promise<void> {
     if (this._tftpServer != null) return;
-    this._tftpServer = new TFTPServer(this._opts.rootDirectory);
+    this._tftpServer = new TFTPServer(this._opts.rootDirectory, undefined, undefined, this._logger.tagged('tftp'));
     try {
       await this._tftpServer.start();
-      console.info(`[Server] TFTP server started on port ${this._tftpServer.port}`);
+      this._serverLog.info(`TFTP server started on port ${this._tftpServer.port}`);
     } catch (error) {
-      console.error('[Server] TFTP start error:', error);
+      this._serverLog.error(`TFTP start error: ${describeError(error)}`);
       this._tftpServer = null;
     }
   }
@@ -398,20 +406,24 @@ export class Server {
   }
 }
 
-function readClockOffset(stateStore: StateStore): number {
+function readClockOffset(stateStore: StateStore, serverLog: TaggedLogger): number {
   const clockState = stateStore.read(CLOCK_STATE_NAME, (error) => {
-    console.error(`[Server] ${CLOCK_STATE_NAME} state unreadable, clock offset 0: ${error.message}`);
+    serverLog.error(`${CLOCK_STATE_NAME} state unreadable, clock offset 0: ${error.message}`);
   }) as { offsetMilliseconds?: unknown } | undefined;
   const offsetMilliseconds = clockState?.offsetMilliseconds;
   return typeof offsetMilliseconds === 'number' && Number.isFinite(offsetMilliseconds) ? offsetMilliseconds : 0;
 }
 
-function writeClockOffset(stateStore: StateStore, offsetMilliseconds: number): void {
+function writeClockOffset(stateStore: StateStore, offsetMilliseconds: number, serverLog: TaggedLogger): void {
   try {
     stateStore.write(CLOCK_STATE_NAME, { offsetMilliseconds });
   } catch (error) {
-    console.error(`[Server] cannot store the clock offset: ${String(error)}`);
+    serverLog.error(`cannot store the clock offset: ${describeError(error)}`);
   }
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? (error.stack ?? error.message) : String(error);
 }
 
 /** Port of firmware udp_server.c request_frame: `req…`, or a keyed discovery / set_key. */

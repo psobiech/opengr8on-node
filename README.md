@@ -241,8 +241,14 @@ Bez `--output` wynik trafia na stdout.
 Implementacja wirtualnego CLU. Port z Javy [psobiech/opengr8on](https://github.com/psobiech/opengr8on) — **port to wczesna wersja, w dużej mierze nieprzetestowana**.
 
 ```bash
-vclu [-i interfejs_lub_ip] [--bind-interface] [--runtime-dir runtime] [--log-level error|warning|info|debug]
+vclu [-i interfejs_lub_ip] [--bind-interface] [--setup-window 60] [--extra-modules "sn:hwType:fwType:fwApiVer ..."]
+     [--runtime-dir runtime] [--log-level error|warning|info|debug]
 ```
+
+vCLU przedstawia się jak CLU_ZWAVE_2 (firmware 5.15.24). Numer seryjny i PIN są losowane przy
+pierwszym starcie i wypisywane tylko na konsolę. Discovery, zmiana klucza / IP i TFTP działają tylko
+w oknie konfiguracji: `--setup-window` sekund po starcie (domyślnie 60, `0` = zawsze), otwieranym
+ponownie przez `kill -USR1 <pid>`; discovery w oknie trzyma je otwarte do resetu.
 
 vCLU nasłuchuje na UDP/1234 na wszystkich interfejsach (jak firmware); `--bind-interface` ogranicza
 to do interfejsu z `-i` (jego adres i adres rozgłoszeniowy). W odpowiedziach podaje swój adres na
@@ -250,8 +256,9 @@ interfejsie, przez który przyszło zapytanie.
 
 Katalog roboczy (`runtime/`) musi zawierać:
 ```
-runtime/keys.json             — klucze AES (generowane automatycznie)
-runtime/root/a/CONFIG.JSON    — konfiguracja urządzenia (generowana automatycznie)
+runtime/state/identity.json   — numer seryjny, PIN, klucz projektu (generowane automatycznie;
+                                runtime/keys.json starszej wersji jest przenoszony)
+runtime/root/a/CONFIG.JSON    — konfiguracja urządzenia (zapisywana przy każdym starcie)
 runtime/root/a/MAIN.LUA       — główny skrypt Lua
 runtime/root/a/EMERGNCY.LUA   — skrypt awaryjny
 ```
@@ -519,8 +526,14 @@ Without `--output` the result goes to stdout.
 Virtual CLU implementation. Port from Java [psobiech/opengr8on](https://github.com/psobiech/opengr8on) — **port is an early work in progress, largely untested**.
 
 ```bash
-vclu [-i interface_or_ip] [--bind-interface] [--runtime-dir runtime] [--log-level error|warning|info|debug]
+vclu [-i interface_or_ip] [--bind-interface] [--setup-window 60] [--extra-modules "sn:hwType:fwType:fwApiVer ..."]
+     [--runtime-dir runtime] [--log-level error|warning|info|debug]
 ```
+
+The vCLU identifies as a CLU_ZWAVE_2 (firmware 5.15.24). Serial number and PIN are made on the
+first start and printed to the console only. Discovery, re-keying, IP change and TFTP work only
+inside the setup window: `--setup-window` seconds after the start (default 60, `0` = always),
+reopened by `kill -USR1 <pid>`; a discovery inside the window keeps it open until a reset.
 
 The vCLU listens on UDP/1234 on every interface (as the firmware); `--bind-interface` limits it to
 the `-i` interface (its address and its broadcast address). Answers carry its address on the
@@ -528,8 +541,9 @@ interface the request came through.
 
 Working directory (`runtime/`) layout:
 ```
-runtime/keys.json             — AES keys (auto-generated on first run)
-runtime/root/a/CONFIG.JSON    — device config (auto-generated on first run)
+runtime/state/identity.json   — serial number, PIN, project key (auto-generated on first run;
+                                an older runtime/keys.json is migrated)
+runtime/root/a/CONFIG.JSON    — device config (rewritten at every start)
 runtime/root/a/MAIN.LUA       — main Lua script
 runtime/root/a/EMERGNCY.LUA   — emergency fallback script
 ```

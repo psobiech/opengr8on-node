@@ -36,12 +36,19 @@ export class SetupWindow {
     this._options.log.warning(`setup window: discovery / keys / TFTP open for ${this._options.durationSeconds} s`);
   }
 
+  /** Open it again for durationSeconds (firmware: the setup button; here SIGUSR1 / MCP). */
+  reopen(): void {
+    if (this._options.durationSeconds <= 0) return;
+    this._closesAtMilliseconds = this._options.monotonicMilliseconds() + this._options.durationSeconds * 1000;
+    this._options.log.warning(`setup window reopened: discovery / keys / TFTP open for ${this._options.durationSeconds} s`);
+  }
+
   isOpen(): boolean {
     if (this._options.durationSeconds <= 0) return true;
     const open = this._latched || this._options.isEmergency()
       || this._options.monotonicMilliseconds() < this._closesAtMilliseconds;
     if (this._wasOpen && !open) {
-      this._options.log.warning('setup window closed: discovery / keys / TFTP refused until a restart');
+      this._options.log.warning('setup window closed: discovery / keys / TFTP refused until it is reopened (SIGUSR1) or a restart');
     }
     this._wasOpen = open;
     return open;

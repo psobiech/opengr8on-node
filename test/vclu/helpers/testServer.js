@@ -12,20 +12,9 @@ import { CLUDevice } from '../../../dist/device/CLUDevice.js';
 export const LOCAL_ADDRESS = '127.0.0.1';
 export const SERIAL_NUMBER = 0x12345678;
 export const SERIAL_NUMBER_HEX = '12345678';
-export const MAC_ADDRESS = '0a1b2c3d4e5f';
+/** As the discovery answer carries it (DeviceIdentity: 12 upper-case hex digits). */
+export const MAC_ADDRESS = '0A1B2C3D4E5F';
 export const PIN = Buffer.from('A1B2C3D4', 'ascii');
-/** a:\CONFIG.JSON identity of the test vCLU (Config.ts CLUDeviceConfig). */
-export const DEVICE_CONFIG = Object.freeze({
-  sn: SERIAL_NUMBER,
-  mac: MAC_ADDRESS,
-  hwType: 0x13,
-  hwVer: 1,
-  fwType: 3,
-  fwApiVer: 0x00aa55aa,
-  fwVer: '00aa55aa-0000',
-  status: 'OK',
-  tfbusDevices: [],
-});
 
 /**
  * @param {Record<string, string | Buffer>} aDriveFiles file name on a:\ → content
@@ -41,13 +30,20 @@ export async function startTestServer(aDriveFiles, { stateFiles = {}, serverOpti
   for (const [fileName, content] of Object.entries(aDriveFiles)) {
     writeFileSync(join(aDriveDirectory, fileName), content);
   }
+  const projectKey = CipherKey.random();
   const stateDirectory = join(runtimeDirectory, 'state');
   mkdirSync(stateDirectory);
-  for (const [stateName, value] of Object.entries(stateFiles)) {
+  // runtime/state/identity.json: the known serial, PIN and project key of the test vCLU
+  const identityState = {
+    serialNumber: SERIAL_NUMBER,
+    pin: PIN.toString('ascii'),
+    projectKey: projectKey.getSecretKey().toString('base64'),
+    projectIV: projectKey.getIV().toString('base64'),
+  };
+  for (const [stateName, value] of Object.entries({ identity: identityState, ...stateFiles })) {
     writeFileSync(join(stateDirectory, `${stateName}.json`), JSON.stringify(value));
   }
 
-  const projectKey = CipherKey.random();
   const port = await findFreeUdpPort();
   const server = new Server({
     rootDirectory,
@@ -55,10 +51,7 @@ export async function startTestServer(aDriveFiles, { stateFiles = {}, serverOpti
     localAddress: LOCAL_ADDRESS,
     port,
     tftpPort: 0, // port 69 needs the privilege to bind it
-    deviceConfig: { ...DEVICE_CONFIG },
-    projectKey: projectKey.getSecretKey(),
-    projectIV: projectKey.getIV(),
-    pin: PIN,
+    macAddress: MAC_ADDRESS,
     ...serverOptions,
   });
   const testServer = {

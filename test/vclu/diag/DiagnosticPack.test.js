@@ -7,9 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeDiagnosticPack } from '../../../dist/vclu/diag/DiagnosticPack.js';
 
-const DEVICE_CONFIG = {
-  sn: 0x0c0ffee1, mac: 'A1B2C3D4E5F6', hwType: 0x13, hwVer: 1, fwType: 3, fwApiVer: 0x00aa55aa,
-  fwVer: '00aa55aa-0000', status: 'OK', tfbusDevices: [],
+const IDENTITY = {
+  serialNumber: 0x0c0ffee1,
+  macAddress: 'A1B2C3D4E5F6',
+  pin: 'ABCD1234',
+  variant: { hardwareType: 0x13, hardwareVersion: 1, firmwareType: 3, firmwareApiVersion: 0x203, firmwareVersion: '5.15.24-2635' },
 };
 
 describe('writeDiagnosticPack', () => {
@@ -17,7 +19,7 @@ describe('writeDiagnosticPack', () => {
     const directory = mkdtempSync(join(tmpdir(), 'vclu-diag-'));
     try {
       const mDriveDirectory = join(directory, 'm');
-      assert.equal(writeDiagnosticPack(mDriveDirectory, DEVICE_CONFIG, '192.168.1.20', false), 0);
+      assert.equal(writeDiagnosticPack(mDriveDirectory, IDENTITY, '192.168.1.20', false), 0);
       assert.equal(readFileSync(join(mDriveDirectory, 'DIAGNOSTIC_PACK.JSON'), 'utf8'), [
         '{',
         `\t"sn":\t${0x0c0ffee1},`,
@@ -28,8 +30,8 @@ describe('writeDiagnosticPack', () => {
         `\t"hwType":\t${0x13},`,
         '\t"hwVer":\t1,',
         '\t"fwType":\t3,',
-        `\t"fwApiVer":\t${0x00aa55aa},`,
-        '\t"fwVer":\t"00aa55aa-0000",',
+        `\t"fwApiVer":\t${0x203},`,
+        '\t"fwVer":\t"5.15.24-2635",',
         '\t"tfbusDiagnostic":\t[]',
         '}',
       ].join('\n'));
@@ -43,7 +45,7 @@ describe('writeDiagnosticPack', () => {
     try {
       const blockingFile = join(directory, 'm');
       writeFileSync(blockingFile, 'not a directory');
-      assert.equal(writeDiagnosticPack(blockingFile, DEVICE_CONFIG, '192.168.1.20', false), 1);
+      assert.equal(writeDiagnosticPack(blockingFile, IDENTITY, '192.168.1.20', false), 1);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

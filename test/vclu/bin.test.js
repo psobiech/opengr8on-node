@@ -23,6 +23,9 @@ describe('bin/vclu.js command line', () => {
     ['an unknown log level', ['--log-level', 'loud'], /unknown --log-level: loud/],
     ['the interface twice', ['-i', 'eth0', 'eth1'], /give the interface once/],
     ['an interface that does not exist', ['--interface', 'no-such-interface0'], /cannot find interface: no-such-interface0/],
+    ['a setup window that is not a number of seconds', ['--setup-window', '1.5'], /--setup-window must be 0..86400 seconds: 1.5/],
+    ['a setup window over a day', ['--setup-window', '86401'], /--setup-window must be 0..86400 seconds/],
+    ['a malformed extra module', ['--extra-modules', '1:2:3:4 nope'], /bad --extra-modules entry: nope/],
   ]) {
     it(`rejects ${description} with exit code 2 and creates no runtime directory`, () => {
       const parentDirectory = mkdtempSync(join(tmpdir(), 'vclu-bin-'));

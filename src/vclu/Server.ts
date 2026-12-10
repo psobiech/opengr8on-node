@@ -1,4 +1,5 @@
 import dgram from 'node:dgram';
+import { mkdirSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { resolve } from 'node:path';
 import { TFTPServer } from './TFTPServer.js';
@@ -7,7 +8,8 @@ import { CluState } from './runtime/LuaBridgeMessages.js';
 import { VirtualClock } from './clock/VirtualClock.js';
 import { StateStore } from './config/StateStore.js';
 import { Logger, type TaggedLogger } from './log/Logger.js';
-import { writeDeviceConfig, writeKeys, type CLUDeviceConfig } from './Config.js';
+import { loadIdentity, saveIdentity, type DeviceIdentity } from './config/DeviceIdentity.js';
+import { writeConfigFiles, type ModuleEntry } from './config/ConfigFiles.js';
 import { writeDiagnosticPack } from './diag/DiagnosticPack.js';
 import { CommandServer } from './udp/CommandServer.js';
 import { KeyRing } from './udp/KeyRing.js';
@@ -15,7 +17,6 @@ import { RemoteCallClient } from './udp/RemoteCallClient.js';
 import { SetupWindow } from './udp/SetupWindow.js';
 import { localAddressTowards } from './udp/localAddress.js';
 
-import { CipherKey } from '../CipherKey.js';
 import { COMMAND_PORT } from '../constants.js';
 import { broadcastAddress } from '../util/networkInterfaces.js';
 
@@ -40,15 +41,18 @@ export interface ServerOptions {
   port?: number;
   /** TFTP port (default 69, which needs the privilege to bind it). */
   tftpPort?: number;
-  /** a:\CONFIG.JSON contents: serial number, MAC and the hardware / firmware identity. */
-  deviceConfig: CLUDeviceConfig;
-  projectKey: Buffer;
-  projectIV: Buffer;
-  deviceIV?: Buffer;
-  /** Device PIN (8 ASCII characters); the temporary key after discovery is derived from it. */
-  pin: Buffer;
+  /**
+   * The host interface's MAC: the CLU's MAC. Serial number, PIN and project key are in
+   * runtime/state/identity.json (DeviceIdentity.ts), made on the first start.
+   */
+  macAddress: string;
   /** Setup window after start [s] (firmware CLU_SETUP_WINDOW_S); 0 (default) = always open. */
   setupWindowSeconds?: number;
+  /**
+   * Modules listed in a:\CONFIG.JSON / config.txt without a bus, so OM can be tried with module
+   * types it does not have (firmware CLU_DEBUG_EXTRA_MODULES, ConfigFiles.parseExtraModules).
+   */
+  extraModules?: readonly ModuleEntry[];
 }
 
 export class Server {
@@ -60,6 +64,7 @@ export class Server {
   private readonly _setupWindow: SetupWindow;
   private readonly _commandServer: CommandServer;
   private readonly _remoteCallClient: RemoteCallClient;
+  private readonly _identity: DeviceIdentity;
 
   private _commandSocket: dgram.Socket | null = null;
   private _broadcastSocket: dgram.Socket | null = null;
@@ -72,10 +77,19 @@ export class Server {
     this._logger = new Logger({ wallMilliseconds: () => clock.wallMilliseconds() });
     this._serverLog = this._logger.tagged('server');
     clock.offsetMilliseconds = readClockOffset(this._stateStore, this._serverLog);
+    const { identity, projectKey } = loadIdentity({
+      stateStore: this._stateStore,
+      macAddress: options.macAddress,
+      legacyRuntimeDirectory: resolve(options.rootDirectory, '..'),
+      legacyADriveDirectory: this._aDriveDirectory,
+      log: this._serverLog,
+    });
+    this._identity = identity;
     // Lua runs MAIN.LUA from a:\ (firmware CLU_FS_ROOT "/a"), EMERGNCY.LUA after a failure.
     this._luaHost = new LuaHost({
       aDriveDirectory: this._aDriveDirectory,
-      serialNumber: options.deviceConfig.sn,
+      serialNumber: identity.serialNumber,
+      firmwareVersion: identity.variant.firmwareVersion,
       clock,
       logger: this._logger,
       onReport: (address, port, body) => this._commandServer.sendReport(address, port, body),
@@ -92,14 +106,12 @@ export class Server {
       isEmergency: () => this._luaHost.cluState === CluState.emergency,
       log: udpLog,
     });
-    const keyRing = new KeyRing(
-      new CipherKey(options.projectKey, options.projectIV),
-      options.pin,
-      (projectKey) => this._persistKeys(projectKey),
-    );
+    const keyRing = new KeyRing(projectKey, Buffer.from(identity.pin, 'ascii'), (newProjectKey) => {
+      saveIdentity(this._stateStore, identity, newProjectKey);
+    });
     this._commandServer = new CommandServer({
-      serialNumber: options.deviceConfig.sn,
-      macAddress: options.deviceConfig.mac,
+      serialNumber: identity.serialNumber,
+      macAddress: identity.macAddress,
       keyRing,
       setupWindow: this._setupWindow,
       lua: this._luaHost,
@@ -110,9 +122,9 @@ export class Server {
       localAddressTowards: (peerAddress) => this._localAddressTowards(peerAddress),
       storeRequestedAddress: (ipAddress, gatewayAddress) => this._storeRequestedAddress(ipAddress, gatewayAddress),
       writeDiagnosticPack: (localAddress) =>
-        writeDiagnosticPack(resolve(options.rootDirectory, 'm'), options.deviceConfig, localAddress, false),
+        writeDiagnosticPack(resolve(options.rootDirectory, 'm'), identity, localAddress, false),
       // No TF-Bus master yet (TODO.md 3.12): as the firmware without a bus, rewrite CONFIG.JSON.
-      refreshModules: () => writeDeviceConfig(this._aDriveDirectory, options.deviceConfig),
+      refreshModules: () => this._writeConfigFiles(),
       send: (datagram, address, port) => this._send(datagram, address, port),
       log: udpLog,
     });
@@ -122,6 +134,16 @@ export class Server {
       peerPort: options.port ?? COMMAND_PORT,
       log: udpLog,
     });
+  }
+
+  /** Serial number, MAC, PIN (console only, never log it) and device variant. */
+  get identity(): DeviceIdentity {
+    return this._identity;
+  }
+
+  /** Reopen the setup window for its duration (firmware: the setup button). */
+  reopenSetupWindow(): void {
+    this._setupWindow.reopen();
   }
 
   get luaHost(): LuaHost {
@@ -134,6 +156,8 @@ export class Server {
   }
 
   async start(): Promise<void> {
+    mkdirSync(this._aDriveDirectory, { recursive: true });
+    this._writeConfigFiles(); // as the firmware at boot
     await this._remoteCallClient.start(); // before Lua: MAIN.LUA may call other CLUs at once
     await this._luaHost.start();
     await this._bindSockets();
@@ -198,17 +222,12 @@ export class Server {
     });
   }
 
-  private _persistKeys(projectKey: CipherKey): void {
+  /** Firmware: fopen failures are skipped; here they are logged and the caller goes on. */
+  private _writeConfigFiles(): void {
     try {
-      // keys.json lives one level above rootDirectory (i.e., in runtimeDirectory)
-      writeKeys(resolve(this._options.rootDirectory, '..'), {
-        key: projectKey.getSecretKey(),
-        iv: projectKey.getIV(),
-        defaultIV: this._options.deviceIV ?? projectKey.getIV(),
-        pin: this._options.pin,
-      });
+      writeConfigFiles(this._aDriveDirectory, this._identity, this._options.extraModules ?? []);
     } catch (error) {
-      this._serverLog.error(`persist keys error: ${describeError(error)}`);
+      this._serverLog.error(`cannot write the a:\\ config files: ${describeError(error)}`);
     }
   }
 

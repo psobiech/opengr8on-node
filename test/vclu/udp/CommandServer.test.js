@@ -325,6 +325,18 @@ describe('CommandServer setup window', () => {
     assert.deepEqual(harness.sentTexts(PROJECT_KEY), ['resp:OK', 'resp:192.168.1.20:00000002:42']);
   });
 
+  it('reopen() opens it again for its duration (the setup button); 0 seconds: nothing to reopen', () => {
+    const harness = createHarness({ setupWindowSeconds: SETUP_WINDOW_SECONDS });
+    harness.nowMilliseconds = 1000 * 1000;
+    assert.equal(harness.setupWindow.isOpen(), false);
+    harness.setupWindow.reopen();
+    harness.nowMilliseconds += SETUP_WINDOW_SECONDS * 1000 - 1;
+    assert.equal(harness.setupWindow.isOpen(), true);
+    harness.nowMilliseconds += 1;
+    assert.equal(harness.setupWindow.isOpen(), false);
+    assert.ok(harness.warnings().some((text) => text.startsWith('setup window closed')));
+  });
+
   it('stays open while the Lua runtime is in emergency mode', () => {
     const harness = createHarness({ setupWindowSeconds: SETUP_WINDOW_SECONDS });
     harness.nowMilliseconds = 100 * 24 * 3600_000;

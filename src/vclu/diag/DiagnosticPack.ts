@@ -8,7 +8,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { CLUDeviceConfig } from '../Config.js';
+import type { DeviceIdentity } from '../config/DeviceIdentity.js';
 
 export const DIAGNOSTIC_PACK_FILE_NAME = 'DIAGNOSTIC_PACK.JSON';
 /** Firmware error codes: 1 the m:\ directory, 2 the file. */
@@ -18,7 +18,7 @@ const FILE_ERROR = 2;
 /** @returns 0, or the firmware's error code (resp_diagnostic_refresh:<session>:ERROR:<code>). */
 export function writeDiagnosticPack(
   mDriveDirectory: string,
-  device: CLUDeviceConfig,
+  identity: DeviceIdentity,
   ipAddress: string,
   cloudConnected: boolean,
 ): number {
@@ -28,16 +28,16 @@ export function writeDiagnosticPack(
     return DIRECTORY_ERROR;
   }
   const content = '{\n'
-    + `\t"sn":\t${device.sn},\n`
+    + `\t"sn":\t${identity.serialNumber},\n`
     + '\t"status":\t"OK",\n'
     + `\t"ipAddress":\t"${ipAddress}",\n`
     + `\t"cloudConn":\t${cloudConnected},\n`
     + '\t"voltage":\t0,\n'
-    + `\t"hwType":\t${device.hwType},\n`
-    + `\t"hwVer":\t${device.hwVer},\n`
-    + `\t"fwType":\t${device.fwType},\n`
-    + `\t"fwApiVer":\t${device.fwApiVer},\n`
-    + `\t"fwVer":\t"${device.fwVer}",\n`
+    + `\t"hwType":\t${identity.variant.hardwareType},\n`
+    + `\t"hwVer":\t${identity.variant.hardwareVersion},\n`
+    + `\t"fwType":\t${identity.variant.firmwareType},\n`
+    + `\t"fwApiVer":\t${identity.variant.firmwareApiVersion},\n`
+    + `\t"fwVer":\t"${identity.variant.firmwareVersion}",\n`
     + '\t"tfbusDiagnostic":\t[]\n'
     + '}';
   try {

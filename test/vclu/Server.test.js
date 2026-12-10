@@ -116,6 +116,30 @@ describe('Server UDP end to end', { timeout: 120_000 }, () => {
     }
   });
 
+  // The prelude sends reports to the registered address and to the request's source (__req_from),
+  // e.g. when OM behind NAT registers an address the CLU cannot reach.
+  it('clientRegister reports also reach the address the request came from', async () => {
+    const reportSocket = await bindUdpSocket(LOCAL_ADDRESS);
+    const reportPort = reportSocket.address().port;
+    const unreachableRegisteredAddress = '127.0.0.9';
+    const projectKeyClient = createCluClient(projectKey);
+    try {
+      await projectKeyClient.execute(
+        `SYSTEM:clientRegister("${unreachableRegisteredAddress}", ${reportPort}, ${REPORT_SESSION_ID}, {{CLU, 0}})`,
+      );
+      const encryptedReport = await receiveOne(reportSocket, 3000);
+      assert.ok(encryptedReport, 'no clientReport at the source address within 3 s');
+      const reportResponse = LuaScriptCommand.responseFromBuffer(projectKey.decrypt(encryptedReport));
+      assert.match(reportResponse.returnValue, new RegExp(`^clientReport:${REPORT_SESSION_ID}:`));
+      await projectKeyClient.execute(
+        `SYSTEM:clientDestroy("${unreachableRegisteredAddress}", ${reportPort}, ${REPORT_SESSION_ID})`,
+      );
+    } finally {
+      projectKeyClient.close();
+      reportSocket.close();
+    }
+  });
+
   it('answers discovery with serial, MAC and a temporary IV', async () => {
     const discoveryClient = new Client(LOCAL_ADDRESS, LOCAL_ADDRESS, serverPort);
     try {

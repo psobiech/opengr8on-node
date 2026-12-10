@@ -42,8 +42,6 @@ export interface ServerOptions {
   /** Device PIN (8 ASCII characters); the temporary key after discovery is derived from it. */
   pin: Buffer;
   privateKey?: Buffer;
-  /** Default: a console Logger stamped with the virtual clock. */
-  logger?: Logger;
 }
 
 export class Server {
@@ -71,7 +69,7 @@ export class Server {
 
     const stateStore = new StateStore(opts.stateDirectory);
     const clock = new VirtualClock();
-    this._logger = opts.logger ?? new Logger({ wallMilliseconds: () => clock.wallMilliseconds() });
+    this._logger = new Logger({ wallMilliseconds: () => clock.wallMilliseconds() });
     this._serverLog = this._logger.tagged('server');
     clock.offsetMilliseconds = readClockOffset(stateStore, this._serverLog);
     // Lua runs MAIN.LUA from a:\ (firmware CLU_FS_ROOT "/a"), EMERGNCY.LUA after a failure.
@@ -87,6 +85,11 @@ export class Server {
 
   get luaHost(): LuaHost {
     return this._luaHost;
+  }
+
+  /** The vCLU log (console sink, history); its level is settable at run time. */
+  get logger(): Logger {
+    return this._logger;
   }
 
   async start(): Promise<void> {

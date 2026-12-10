@@ -241,7 +241,7 @@ Bez `--output` wynik trafia na stdout.
 Implementacja wirtualnego CLU. Port z Javy [psobiech/opengr8on](https://github.com/psobiech/opengr8on) — **port to wczesna wersja, w dużej mierze nieprzetestowana**.
 
 ```bash
-vclu [interfejs_lub_ip]
+vclu [-i interfejs_lub_ip] [--runtime-dir runtime] [--log-level error|warning|info|debug]
 ```
 
 Katalog roboczy (`runtime/`) musi zawierać:
@@ -515,7 +515,7 @@ Without `--output` the result goes to stdout.
 Virtual CLU implementation. Port from Java [psobiech/opengr8on](https://github.com/psobiech/opengr8on) — **port is an early work in progress, largely untested**.
 
 ```bash
-vclu [interface_or_ip]
+vclu [-i interface_or_ip] [--runtime-dir runtime] [--log-level error|warning|info|debug]
 ```
 
 Working directory (`runtime/`) layout:

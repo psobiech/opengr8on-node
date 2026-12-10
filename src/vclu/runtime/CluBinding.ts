@@ -29,6 +29,8 @@ const RUNTIME_LOG_TAG = 'lua';
  * - __clu.loop: after the req: calls, the remote CLU results go to __remote_done, each under its
  *   own pcall (firmware l_loop → drain_events → remote_done_p). The host cannot call into Lua, so
  *   this part of l_loop is Lua.
+ * - __clu.get: the local CLU's (class 0) Date 5, Time 6, Day … Minute 7–12 (firmware clu0_get with
+ *   localtime_r): the CLU zone is evaluated inside the VM (clu_tz.c), so they come from os.date.
  */
 const BINDING_CHUNK = `
 local log_text, take_remote_result, serve_calls = __clu.log_text, __clu.take_remote_result, __clu.loop
@@ -38,6 +40,18 @@ function __clu.log(level, ...)
   local parts = {}
   for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
   log_text(level, concat(parts, "\\t"))
+end
+local get_host, os_date = __clu.get, os.date
+local LOCAL_TIME_FIELDS = { [7] = "day", [8] = "month", [9] = "year", [11] = "hour", [12] = "min" }
+function __clu.get(object, index)
+  if object._class == 0 and type(index) == "number" and index >= 5 and index <= 12 then
+    if index == 5 then return true, os_date("%Y-%m-%d") end
+    if index == 6 then return true, os_date("%H:%M:%S") end
+    local local_time = os_date("*t")
+    if index == 10 then return true, local_time.wday == 1 and 7 or local_time.wday - 1 end -- ISO weekday
+    return true, local_time[LOCAL_TIME_FIELDS[index]]
+  end
+  return get_host(object, index)
 end
 function __clu.loop()
   serve_calls()
@@ -69,6 +83,8 @@ export interface CluRuntime {
   sendRemoteCall(ipAddress: string, script: string): number | undefined;
   /** Oldest remote call result received and not yet given to Lua. */
   takeRemoteResult(): RemoteResultMessage | undefined;
+  /** CLU TimeZone (feature 23): os.date and the date / time features follow it (firmware clu_time_set_zone). */
+  setTimeZone(timeZoneIndex: number): void;
   /** Sleep; returns early on an unwind request. */
   sleep(milliseconds: number): void;
 }

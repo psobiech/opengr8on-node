@@ -45,6 +45,10 @@ export interface LuaHostOptions {
   logger?: Logger;
   /** SetDateTime in the VM moved the clock (already applied to `clock`): persist the offset. */
   onClockSet?(offsetMilliseconds: number): void;
+  /** CLU TimeZone (feature 23) for the VM at start (default 0, Europe/Warsaw). */
+  timeZoneIndex?: number;
+  /** A local CLU feature was set from Lua (firmware cfg.clu_feature). */
+  onCluFeature?(featureIndex: number, stringValue: string | null, numericValue: number): void;
 }
 
 export class LuaCallTimeoutError extends Error {}
@@ -95,6 +99,7 @@ export class LuaHost {
         memoryLimitBytes: this._options.memoryLimitBytes ?? DEFAULT_MEMORY_LIMIT_BYTES,
         clockOffsetMilliseconds: this.clock.offsetMilliseconds,
         skipMainScript,
+        timeZoneIndex: this._options.timeZoneIndex ?? 0,
       },
       wakeWords: this._wakeWords.buffer as SharedArrayBuffer,
       commandPort: channel.port2,
@@ -186,6 +191,9 @@ export class LuaHost {
         break;
       case 'report':
         this._options.onReport(message.address, message.port, message.body);
+        break;
+      case 'cluFeature':
+        this._options.onCluFeature?.(message.featureIndex, message.stringValue, message.numericValue);
         break;
       case 'remoteCall':
         if (this._options.onRemoteCall === undefined) this.postRemoteResult(message.remoteCallId, null);

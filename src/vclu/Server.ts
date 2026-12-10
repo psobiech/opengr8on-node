@@ -6,6 +6,7 @@ import { TFTPServer } from './TFTPServer.js';
 import { LuaHost } from './runtime/LuaHost.js';
 import { CluState } from './runtime/LuaBridgeMessages.js';
 import { VirtualClock } from './clock/VirtualClock.js';
+import { normalizeTimeZoneIndex } from './clock/TimeZones.js';
 import { StateStore } from './config/StateStore.js';
 import { Logger, type TaggedLogger } from './log/Logger.js';
 import { loadIdentity, saveIdentity, type DeviceIdentity } from './config/DeviceIdentity.js';
@@ -23,6 +24,9 @@ import { broadcastAddress } from '../util/networkInterfaces.js';
 
 /** runtime/state/clock.json: the virtual clock offset (SetDateTime survives a restart, as the RTC). */
 const CLOCK_STATE_NAME = 'clock';
+/** runtime/state/time.json: the CLU TimeZone (firmware NVS "clu_time" / "tz"). */
+const TIME_STATE_NAME = 'time';
+const TIME_ZONE_FEATURE = 23;
 /** runtime/state/network.json: the last req_set_clu_ip for this CLU (firmware: static IP in NVS). */
 const NETWORK_STATE_NAME = 'network';
 /** Firmware bind(INADDR_ANY): every interface, broadcasts included. */
@@ -89,6 +93,7 @@ export class Server {
     });
     this._identity = identity;
     this._luaBootLoop = new LuaBootLoop(this._stateStore, this._serverLog);
+    let timeZoneIndex = readTimeZoneIndex(this._stateStore, this._serverLog);
     // Lua runs MAIN.LUA from a:\ (firmware CLU_FS_ROOT "/a"), EMERGNCY.LUA after a failure.
     this._luaHost = new LuaHost({
       aDriveDirectory: this._aDriveDirectory,
@@ -102,6 +107,14 @@ export class Server {
           .then((resultText) => this._luaHost.postRemoteResult(remoteCallId, resultText));
       },
       onClockSet: (offsetMilliseconds) => writeClockOffset(this._stateStore, offsetMilliseconds, this._serverLog),
+      timeZoneIndex,
+      // Firmware on_clu_feature. NTP server 22: the host clock is authoritative; UseCloud 18: MQTT
+      // (TODO.md 3.9); DNS 25 / 26: the host's resolver.
+      onCluFeature: (featureIndex, _stringValue, numericValue) => {
+        if (featureIndex !== TIME_ZONE_FEATURE || normalizeTimeZoneIndex(numericValue) === timeZoneIndex) return;
+        timeZoneIndex = normalizeTimeZoneIndex(numericValue);
+        writeState(this._stateStore, TIME_STATE_NAME, { timeZoneIndex }, this._serverLog);
+      },
     });
     const udpLog = this._logger.tagged('udp');
     this._setupWindow = new SetupWindow({
@@ -283,10 +296,22 @@ function readClockOffset(stateStore: StateStore, serverLog: TaggedLogger): numbe
 }
 
 function writeClockOffset(stateStore: StateStore, offsetMilliseconds: number, serverLog: TaggedLogger): void {
+  writeState(stateStore, CLOCK_STATE_NAME, { offsetMilliseconds }, serverLog);
+}
+
+function readTimeZoneIndex(stateStore: StateStore, serverLog: TaggedLogger): number {
+  const timeState = stateStore.read(TIME_STATE_NAME, (error) => {
+    serverLog.error(`${TIME_STATE_NAME} state unreadable, time zone 0: ${error.message}`);
+  }) as { timeZoneIndex?: unknown } | undefined;
+  const timeZoneIndex = timeState?.timeZoneIndex;
+  return typeof timeZoneIndex === 'number' ? normalizeTimeZoneIndex(timeZoneIndex) : 0;
+}
+
+function writeState(stateStore: StateStore, stateName: string, value: unknown, serverLog: TaggedLogger): void {
   try {
-    stateStore.write(CLOCK_STATE_NAME, { offsetMilliseconds });
+    stateStore.write(stateName, value);
   } catch (error) {
-    serverLog.error(`cannot store the clock offset: ${describeError(error)}`);
+    serverLog.error(`cannot store ${stateName}: ${describeError(error)}`);
   }
 }
 

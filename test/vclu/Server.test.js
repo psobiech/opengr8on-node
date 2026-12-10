@@ -283,6 +283,27 @@ describe('Server virtual clock state (runtime/state/clock.json)', { timeout: 60_
   });
 });
 
+describe('Server time zone state (runtime/state/time.json)', { timeout: 60_000 }, () => {
+  it('starts in the stored zone and stores the zone OM.LUA sets', async () => {
+    const testServer = await startTestServer({ 'MAIN.LUA': MAIN_LUA }, { stateFiles: { time: { timeZoneIndex: 22 } } });
+    try {
+      assert.equal(await testServer.execute('os.date("%Z")'), 'UTC');
+      await testServer.execute('CLU:set(23, 1)');
+      const timeFile = join(testServer.stateDirectory, 'time.json');
+      const deadline = Date.now() + 5000;
+      let timeState;
+      while (Date.now() < deadline) {
+        timeState = JSON.parse(readFileSync(timeFile, 'utf8'));
+        if (timeState.timeZoneIndex === 1) break;
+        await delay(50);
+      }
+      assert.deepEqual(timeState, { timeZoneIndex: 1 });
+    } finally {
+      await testServer.close();
+    }
+  });
+});
+
 describe('Server commands with files and state', { timeout: 60_000 }, () => {
   let testServer;
 

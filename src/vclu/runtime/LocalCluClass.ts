@@ -3,8 +3,8 @@
  * clu0_execute in components/clu_lua/clu_lua.c. The GATE variant (gate0_get) comes with the GATE
  * identities (D4, M5).
  *
- * Date / time features use UTC, the zone the VM's os.date has until TimeZone (feature 14) is
- * applied (TODO.md 3.5); then they must follow the CLU zone too.
+ * Date 5, Time 6 and Day … Minute 7–12 need the CLU zone, which only the VM knows: the Lua part of
+ * the binding (CluBinding.ts) answers them from os.date before this class is asked.
  */
 import type { CluRuntime, ClassHooks } from './CluBinding.js';
 import type { LuaEncodable, LuaObjectDescriptor, LuaValue } from './lua-wasm/LuaValueCodec.js';
@@ -12,6 +12,9 @@ import { LuaTable } from './lua-wasm/LuaValueCodec.js';
 import { LogLevel } from './LuaBridgeMessages.js';
 
 const USE_CLOUD_FEATURE = 18;
+const TIME_ZONE_FEATURE = 23;
+const INT32_MAX = 0x7fffffff;
+const INT32_MIN = -0x80000000;
 /** Interface default of UseCloud. */
 const USE_CLOUD_DEFAULT = 1;
 
@@ -22,19 +25,10 @@ export class LocalCluClass implements ClassHooks {
   constructor(private readonly _runtime: CluRuntime) {}
 
   get(_object: LuaObjectDescriptor, featureIndex: number): [boolean, LuaEncodable?] {
-    const now = new Date(this._runtime.wallSeconds() * 1000);
     switch (featureIndex) {
       case 0: return [true, this._runtime.uptimeSeconds()]; // Uptime
       case 2: return [true, this._runtime.cluState]; // State
       case 3: return [true, 1]; // IsLocalPower
-      case 5: return [true, `${now.getUTCFullYear()}-${twoDigits(now.getUTCMonth() + 1)}-${twoDigits(now.getUTCDate())}`];
-      case 6: return [true, `${twoDigits(now.getUTCHours())}:${twoDigits(now.getUTCMinutes())}:${twoDigits(now.getUTCSeconds())}`];
-      case 7: return [true, now.getUTCDate()];
-      case 8: return [true, now.getUTCMonth() + 1];
-      case 9: return [true, now.getUTCFullYear()];
-      case 10: return [true, now.getUTCDay() === 0 ? 7 : now.getUTCDay()]; // ISO weekday
-      case 11: return [true, now.getUTCHours()];
-      case 12: return [true, now.getUTCMinutes()];
       case 13: return [true, Math.floor(this._runtime.wallSeconds())];
       case 17: return [true, this._runtime.settings.firmwareVersion];
       case USE_CLOUD_FEATURE: return [true, this._storedFeatures.get(USE_CLOUD_FEATURE) ?? USE_CLOUD_DEFAULT];
@@ -45,11 +39,19 @@ export class LocalCluClass implements ClassHooks {
   }
 
   /**
-   * Never handled: the prelude stores the value in _f. The firmware also tells the host
-   * (cfg.clu_feature: time zone, NTP, DNS, …); that message comes with its consumers (2.5, 3.5).
+   * Never handled: the prelude stores the value in _f. The host hears of every set (firmware
+   * clu0_set → cfg.clu_feature); the time zone applies here, in the VM.
    */
   set(_object: LuaObjectDescriptor, featureIndex: number, value: LuaValue): boolean {
     if (featureIndex === USE_CLOUD_FEATURE) this._storedFeatures.set(featureIndex, value);
+    const numericValue = featureNumber(value);
+    if (featureIndex === TIME_ZONE_FEATURE) this._runtime.setTimeZone(numericValue);
+    this._runtime.post({
+      type: 'cluFeature',
+      featureIndex,
+      stringValue: typeof value === 'string' ? value : null,
+      numericValue,
+    });
     return false;
   }
 
@@ -81,8 +83,15 @@ function toNumber(value: LuaValue | undefined): number {
   return Number.NaN;
 }
 
-function twoDigits(value: number): string {
-  return String(value).padStart(2, '0');
+/**
+ * Firmware feature_num: an integer saturated to int32, a float truncated (NaN → INT32_MIN), a
+ * numeric string converted, anything else 0.
+ */
+function featureNumber(value: LuaValue): number {
+  if (typeof value !== 'number' && typeof value !== 'bigint' && typeof value !== 'string') return 0;
+  const number = toNumber(value);
+  if (Number.isNaN(number)) return typeof value === 'string' ? 0 : INT32_MIN;
+  return Math.max(INT32_MIN, Math.min(INT32_MAX, Math.trunc(number)));
 }
 
 /** luaL_tolstring for the values the codec carries (a table has no address on this side). */

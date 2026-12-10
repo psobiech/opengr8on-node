@@ -175,6 +175,35 @@ describe('LuaHost / LuaRuntime.worker', { timeout: 60_000 }, () => {
     });
   });
 
+  describe('local CLU features and the time zone (feature 23)', () => {
+    const CLU_MAIN_LUA = `CLU = OBJECT:new(0, 0x7F000001, "CLU")\n${MAIN_LOOP}`;
+
+    it('starts in the given zone; set(23, n) moves os.date and the date features, and tells the host', async () => {
+      const cluFeatures = [];
+      const testHost = await startTestHost({ 'MAIN.LUA': CLU_MAIN_LUA }, {
+        timeZoneIndex: 22, // UTC
+        onCluFeature: (...cluFeature) => cluFeatures.push(cluFeature),
+      });
+      try {
+        assert.equal(await testHost.call('os.date("%Z")'), 'UTC');
+        await testHost.call('CLU:set(23, 15)'); // EST5EDT
+        assert.match(await testHost.call('os.date("%Z")'), /^E[SD]T$/);
+        assert.deepEqual(cluFeatures, [[23, null, 15]]);
+        assert.equal(await testHost.call('CLU:get(5) == os.date("%Y-%m-%d")'), 'true');
+        assert.equal(await testHost.call('CLU:get(11) == os.date("*t").hour and CLU:get(9) == os.date("*t").year'), 'true');
+        assert.equal(await testHost.call('CLU:get(10) == (os.date("*t").wday + 5) % 7 + 1'), 'true');
+        assert.equal(await testHost.call('CLU:get(23)'), '15', 'stored by the prelude');
+
+        await testHost.call('CLU:set(23, "x")'); // not a number: 0, Europe/Warsaw
+        assert.match(await testHost.call('os.date("%Z")'), /^CES?T$/);
+        await testHost.call('CLU:set(22, "pool.ntp.org")');
+        assert.deepEqual(cluFeatures.slice(1), [[23, 'x', 0], [22, 'pool.ntp.org', 0]]);
+      } finally {
+        await testHost.close();
+      }
+    });
+  });
+
   describe('remote CLU calls', () => {
     const REMOTE_MAIN_LUA = `PEER = OBJECT:new(1, "192.168.1.21", "PEER")\n${MAIN_LOOP}`;
     const MAX_REMOTE_CALLS_IN_FLIGHT = 17;

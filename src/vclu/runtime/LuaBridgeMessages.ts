@@ -39,6 +39,8 @@ export interface LuaRuntimeSettings {
   clockOffsetMilliseconds: number;
   /** Lua boot loop across process restarts (firmware cfg.skip_main_script): first VM skips MAIN.LUA. */
   skipMainScript: boolean;
+  /** CLU TimeZone (feature 23) at start, persisted (firmware NVS "clu_time" / "tz"). */
+  timeZoneIndex: number;
 }
 
 export interface LuaRuntimeWorkerData {
@@ -73,6 +75,11 @@ export type RuntimeToHostMessage =
   | { type: 'luaResult'; callId: number; text: string }
   /** clientReport body for address:port (firmware cfg.report). */
   | { type: 'report'; address: string; port: number; body: string }
+  /**
+   * A local CLU feature set from Lua (firmware cfg.clu_feature): time zone, NTP server, UseCloud,
+   * DNS, … The string value is null for a non-string; numericValue as firmware feature_num.
+   */
+  | { type: 'cluFeature'; featureIndex: number; stringValue: string | null; numericValue: number }
   /** Lua call on another CLU (firmware cfg.remote); main answers with remoteResult. */
   | { type: 'remoteCall'; remoteCallId: number; ipAddress: string; script: string }
   /** tag "lua_script": __clu.log (print, logInfo, …); tag "lua": the runtime itself. */

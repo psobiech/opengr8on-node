@@ -18,6 +18,7 @@ import type {
 } from './LuaBridgeMessages.js';
 import { CluState, LogLevel, UNWIND_REQUEST, UnwindRequest, WAKE_COUNTER } from './LuaBridgeMessages.js';
 import { VirtualClock } from '../clock/VirtualClock.js';
+import { normalizeTimeZoneIndex, TIME_ZONE_RULES } from '../clock/TimeZones.js';
 
 /** Firmware Lua copied by `npm run build:vclu` (scripts/copy-vclu-lua.mjs). */
 const FIRMWARE_LUA_DIRECTORY = new URL('../lua/', import.meta.url);
@@ -49,6 +50,9 @@ class LuaRuntime implements CluRuntime {
   private readonly _remoteCallsInFlight = new Set<number>();
   /** Results not yet given to Lua (firmware s_remote_res). */
   private readonly _remoteResults: RemoteResultMessage[] = [];
+  /** The VM of this lifetime (the emergency VM after a failed MAIN.LUA). */
+  private _vm: LuaVm | null = null;
+  private _timeZoneIndex: number;
 
   constructor(
     readonly settings: LuaRuntimeSettings,
@@ -58,6 +62,7 @@ class LuaRuntime implements CluRuntime {
   ) {
     this._clock = new VirtualClock(settings.clockOffsetMilliseconds);
     if (settings.skipMainScript) this._earlyRestartCount = BOOT_LOOP_RESTARTS;
+    this._timeZoneIndex = normalizeTimeZoneIndex(settings.timeZoneIndex);
     this._bootMilliseconds = this._clock.monotonicMilliseconds();
   }
 
@@ -128,6 +133,14 @@ class LuaRuntime implements CluRuntime {
 
   takeRemoteResult(): RemoteResultMessage | undefined {
     return this._remoteResults.shift();
+  }
+
+  setTimeZone(timeZoneIndex: number): void {
+    const normalizedIndex = normalizeTimeZoneIndex(timeZoneIndex);
+    if (normalizedIndex === this._timeZoneIndex) return;
+    this._timeZoneIndex = normalizedIndex;
+    this._vm?.setZone(TIME_ZONE_RULES[normalizedIndex]);
+    this._log(LogLevel.info, `time zone ${normalizedIndex} (${TIME_ZONE_RULES[normalizedIndex]})`);
   }
 
   sleep(milliseconds: number): void {
@@ -218,6 +231,8 @@ class LuaRuntime implements CluRuntime {
         print: (text) => this._log(LogLevel.info, text),
         printErr: (text) => this._log(LogLevel.error, text),
       });
+      vm.setZone(TIME_ZONE_RULES[this._timeZoneIndex]); // before any script: os.date in the CLU zone
+      this._vm = vm;
       installCluBinding(vm, this, A_DRIVE_VIRTUAL_PATH);
       vm.runChunk(this._firmwareLua.prelude, '=prelude');
       vm.runChunk(this._firmwareLua.objects, '=objects');

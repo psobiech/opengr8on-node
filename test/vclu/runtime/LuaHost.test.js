@@ -174,6 +174,61 @@ describe('LuaHost / LuaRuntime.worker', { timeout: 60_000 }, () => {
       }
     });
   });
+
+  describe('remote CLU calls', () => {
+    const REMOTE_MAIN_LUA = `PEER = OBJECT:new(1, "192.168.1.21", "PEER")\n${MAIN_LOOP}`;
+    const MAX_REMOTE_CALLS_IN_FLIGHT = 17;
+
+    it('hands the call to onRemoteCall and resumes the waiting Lua thread with the result', async () => {
+      const remoteCalls = [];
+      const testHost = await startTestHost({ 'MAIN.LUA': REMOTE_MAIN_LUA }, {
+        onRemoteCall: (...remoteCall) => remoteCalls.push(remoteCall),
+      });
+      try {
+        await testHost.call('__spawn("test", function() RESULT = PEER:execute(0, "DOU1:get(0)") end)');
+        assert.equal(remoteCalls.length, 1);
+        const [remoteCallId, ipAddress, script] = remoteCalls[0];
+        assert.equal(ipAddress, '192.168.1.21');
+        assert.equal(script, 'DOU1:get(0)');
+        testHost.host.postRemoteResult(remoteCallId, '17');
+        await waitFor(async () => (await testHost.call('RESULT')) === '17', 'the remote result in Lua');
+      } finally {
+        await testHost.close();
+      }
+    });
+
+    it('without onRemoteCall a call ends as "error"', async () => {
+      const testHost = await startTestHost({ 'MAIN.LUA': REMOTE_MAIN_LUA });
+      try {
+        await testHost.call('__spawn("test", function() RESULT = PEER:execute(0, "x()") end)');
+        await waitFor(async () => (await testHost.call('RESULT')) === 'error', 'the "error" result');
+      } finally {
+        await testHost.close();
+      }
+    });
+
+    it(`sends at most ${MAX_REMOTE_CALLS_IN_FLIGHT} calls not answered yet; an answer frees a slot`, async () => {
+      const remoteCalls = [];
+      const testHost = await startTestHost({ 'MAIN.LUA': REMOTE_MAIN_LUA }, {
+        onRemoteCall: (...remoteCall) => remoteCalls.push(remoteCall),
+      });
+      try {
+        await testHost.call('for i = 1, 20 do PEER:set(0, i) end');
+        assert.equal(remoteCalls.length, MAX_REMOTE_CALLS_IN_FLIGHT);
+        assert.ok(testHost.logLines.some((entry) => entry.text.startsWith('remote queue full')));
+        const remoteCallIds = remoteCalls.map(([remoteCallId]) => remoteCallId);
+        assert.deepEqual(remoteCallIds, remoteCallIds.map((_, index) => remoteCallIds[0] + index), 'increasing ids');
+
+        testHost.host.postRemoteResult(remoteCallIds[0], null);
+        await waitFor(async () => {
+          await testHost.call('PEER:set(0, 99)');
+          return remoteCalls.length > MAX_REMOTE_CALLS_IN_FLIGHT;
+        }, 'a call sent after an answer');
+      } finally {
+        await testHost.close();
+      }
+    });
+  });
 });
 
 async function startTestHost(aDriveFiles, hostOptions = {}) {

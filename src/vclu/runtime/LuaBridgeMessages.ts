@@ -47,10 +47,23 @@ export interface LuaRuntimeWorkerData {
   commandPort: MessagePort;
 }
 
+/** One req: call (firmware clu_lua_call): UDP req:, health check, MCP eval. */
+export interface LuaCallMessage {
+  type: 'luaCall';
+  callId: number;
+  expression: string;
+  fromAddress: string;
+}
+
+/** Answer of a remoteCall (firmware clu_lua_post_remote → __remote_done); null: no answer / not sent. */
+export interface RemoteResultMessage {
+  type: 'remoteResult';
+  remoteCallId: number;
+  resultText: string | null;
+}
+
 /** Main → worker. */
-export type HostToRuntimeMessage =
-  /** One req: call (firmware clu_lua_call): UDP req:, health check, MCP eval. */
-  | { type: 'luaCall'; callId: number; expression: string; fromAddress: string };
+export type HostToRuntimeMessage = LuaCallMessage | RemoteResultMessage;
 
 /** Worker → main. */
 export type RuntimeToHostMessage =
@@ -58,6 +71,8 @@ export type RuntimeToHostMessage =
   | { type: 'luaResult'; callId: number; text: string }
   /** clientReport body for address:port (firmware cfg.report). */
   | { type: 'report'; address: string; port: number; body: string }
+  /** Lua call on another CLU (firmware cfg.remote); main answers with remoteResult. */
+  | { type: 'remoteCall'; remoteCallId: number; ipAddress: string; script: string }
   /** tag "lua_script": __clu.log (print, logInfo, …); tag "lua": the runtime itself. */
   | { type: 'log'; level: LogLevelValue; tag: string; text: string }
   | { type: 'state'; cluState: CluStateValue }

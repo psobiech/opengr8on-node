@@ -11,6 +11,7 @@ import { writeDeviceConfig, writeKeys, type CLUDeviceConfig } from './Config.js'
 import { writeDiagnosticPack } from './diag/DiagnosticPack.js';
 import { CommandServer } from './udp/CommandServer.js';
 import { KeyRing } from './udp/KeyRing.js';
+import { RemoteCallClient } from './udp/RemoteCallClient.js';
 import { SetupWindow } from './udp/SetupWindow.js';
 import { localAddressTowards } from './udp/localAddress.js';
 
@@ -58,6 +59,7 @@ export class Server {
   private readonly _stateStore: StateStore;
   private readonly _setupWindow: SetupWindow;
   private readonly _commandServer: CommandServer;
+  private readonly _remoteCallClient: RemoteCallClient;
 
   private _commandSocket: dgram.Socket | null = null;
   private _broadcastSocket: dgram.Socket | null = null;
@@ -77,6 +79,10 @@ export class Server {
       clock,
       logger: this._logger,
       onReport: (address, port, body) => this._commandServer.sendReport(address, port, body),
+      onRemoteCall: (remoteCallId, ipAddress, script) => {
+        void this._remoteCallClient.call(ipAddress, script)
+          .then((resultText) => this._luaHost.postRemoteResult(remoteCallId, resultText));
+      },
       onClockSet: (offsetMilliseconds) => writeClockOffset(this._stateStore, offsetMilliseconds, this._serverLog),
     });
     const udpLog = this._logger.tagged('udp');
@@ -110,6 +116,12 @@ export class Server {
       send: (datagram, address, port) => this._send(datagram, address, port),
       log: udpLog,
     });
+    this._remoteCallClient = new RemoteCallClient({
+      projectKey: () => keyRing.projectKey,
+      localAddressTowards: (peerAddress) => this._localAddressTowards(peerAddress),
+      peerPort: options.port ?? COMMAND_PORT,
+      log: udpLog,
+    });
   }
 
   get luaHost(): LuaHost {
@@ -122,6 +134,7 @@ export class Server {
   }
 
   async start(): Promise<void> {
+    await this._remoteCallClient.start(); // before Lua: MAIN.LUA may call other CLUs at once
     await this._luaHost.start();
     await this._bindSockets();
     this._setupWindow.arm();
@@ -132,6 +145,7 @@ export class Server {
   /** Stop serving, then halt Lua (the close hooks flush STORAGE.DAT). */
   async close(): Promise<void> {
     this._commandServer.close();
+    this._remoteCallClient.close();
     this._stopTftp();
     this._commandSocket?.close();
     this._broadcastSocket?.close();

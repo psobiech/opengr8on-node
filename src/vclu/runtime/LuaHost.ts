@@ -5,7 +5,7 @@
  */
 import { MessageChannel, Worker, type MessagePort } from 'node:worker_threads';
 import type {
-  CluStateValue, HostToRuntimeMessage, LogLevelValue, LuaRuntimeWorkerData, RuntimeToHostMessage,
+  CluStateValue, HostToRuntimeMessage, LogLevelValue, LuaCallMessage, LuaRuntimeWorkerData, RuntimeToHostMessage,
 } from './LuaBridgeMessages.js';
 import { CluState, LogLevel, UNWIND_REQUEST, UnwindRequest, WAKE_COUNTER, WAKE_WORD_COUNT } from './LuaBridgeMessages.js';
 import { DEFAULT_MEMORY_LIMIT_BYTES } from './lua-wasm/LuaVm.js';
@@ -36,6 +36,11 @@ export interface LuaHostOptions {
   clock?: VirtualClock;
   /** clientReport body to send to address:port (firmware cfg.report). */
   onReport(address: string, port: number, body: string): void;
+  /**
+   * Lua call on another CLU (firmware cfg.remote); answer with postRemoteResult. Without it every
+   * remote call gets no answer (nil).
+   */
+  onRemoteCall?(remoteCallId: number, ipAddress: string, script: string): void;
   /** Lua and runtime log lines (default: a console Logger). */
   logger?: Logger;
   /** SetDateTime in the VM moved the clock (already applied to `clock`): persist the offset. */
@@ -45,7 +50,7 @@ export interface LuaHostOptions {
 export class LuaCallTimeoutError extends Error {}
 
 interface PendingCall {
-  message: HostToRuntimeMessage;
+  message: LuaCallMessage;
   resolve(text: string): void;
   reject(error: Error): void;
   timer: NodeJS.Timeout;
@@ -138,6 +143,13 @@ export class LuaHost {
     });
   }
 
+  /** Answer of a remote CLU call (firmware clu_lua_post_remote); null: no answer or not sent. */
+  postRemoteResult(remoteCallId: number, resultText: string | null): void {
+    if (this._commandPort === null) return;
+    this._commandPort.postMessage({ type: 'remoteResult', remoteCallId, resultText } satisfies HostToRuntimeMessage);
+    this._wake();
+  }
+
   /** Soft reset (firmware clu_lua_reload): unwind the script, close hooks, fresh VM. */
   reload(): void {
     // A pending halt wins over a reload.
@@ -170,6 +182,10 @@ export class LuaHost {
         break;
       case 'report':
         this._options.onReport(message.address, message.port, message.body);
+        break;
+      case 'remoteCall':
+        if (this._options.onRemoteCall === undefined) this.postRemoteResult(message.remoteCallId, null);
+        else this._options.onRemoteCall(message.remoteCallId, message.ipAddress, message.script);
         break;
       case 'log':
         this._log(message.level, message.text, message.tag);

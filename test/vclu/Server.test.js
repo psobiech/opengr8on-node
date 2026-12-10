@@ -305,6 +305,46 @@ describe('Server commands with files and state', { timeout: 60_000 }, () => {
   }
 });
 
+describe('Server remote CLU calls', { timeout: 60_000 }, () => {
+  // Class 1 objects proxy to other CLUs; SELF is this vCLU, nobody listens on 127.0.0.3.
+  const REMOTE_MAIN_LUA = `
+CLU = OBJECT:new(0, 0x7F000001, "CLU")
+SELF = OBJECT:new(1, 0x7F000001, "SELF")
+NOBODY = OBJECT:new(1, 0x7F000003, "NOBODY")
+SYSTEM.Init()
+repeat
+    SYSTEM.Loop()
+until 1 == 2
+`;
+  let testServer;
+
+  before(async () => {
+    testServer = await startTestServer({ 'MAIN.LUA': REMOTE_MAIN_LUA });
+  }, { timeout: 60_000 });
+
+  after(() => testServer?.close());
+
+  it('a Lua thread waits for the remote result (here: a call to itself)', async () => {
+    await testServer.execute('__spawn("test", function() RESULT = SELF:execute(0, "20 + 22") end)');
+    assert.equal(await pollUntil(() => testServer.execute('RESULT'), '42'), '42');
+  });
+
+  it('a call without an answer ends as "error"', async () => {
+    await testServer.execute('__spawn("test", function() FAILED = NOBODY:execute(0, "1") end)');
+    assert.equal(await pollUntil(() => testServer.execute('FAILED'), 'error'), 'error');
+  });
+
+  async function pollUntil(read, expected) {
+    const deadline = Date.now() + 10_000;
+    let value = await read();
+    while (value !== expected && Date.now() < deadline) {
+      await delay(100);
+      value = await read();
+    }
+    return value;
+  }
+});
+
 describe('Server listening on one interface', { timeout: 60_000 }, () => {
   // 127/8 on lo: its broadcast address 127.255.255.255 is local on Linux.
   const LOOPBACK_BROADCAST_ADDRESS = '127.255.255.255';

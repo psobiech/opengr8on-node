@@ -13,7 +13,8 @@ import { A_DRIVE_VIRTUAL_PATH, aDriveMount, resolveDriveFileName } from '../driv
 import { installCluBinding, type CluRuntime } from './CluBinding.js';
 import { endsVm, LuaError, LuaVm } from './lua-wasm/LuaVm.js';
 import type {
-  CluStateValue, HostToRuntimeMessage, LogLevelValue, LuaRuntimeSettings, LuaRuntimeWorkerData, RuntimeToHostMessage,
+  CluStateValue, HostToRuntimeMessage, LogLevelValue, LuaCallMessage, LuaRuntimeSettings, LuaRuntimeWorkerData,
+  RemoteResultMessage, RuntimeToHostMessage,
 } from './LuaBridgeMessages.js';
 import { CluState, LogLevel, UNWIND_REQUEST, UnwindRequest, WAKE_COUNTER } from './LuaBridgeMessages.js';
 import { VirtualClock } from '../clock/VirtualClock.js';
@@ -29,6 +30,12 @@ const LOOP_ERROR_PAUSE_MS = 100;
 /** Firmware clu_crash.c LUA_BOOT_LOOP_WINDOW_S / LUA_BOOT_LOOP_CRASHES. */
 const BOOT_LOOP_WINDOW_SECONDS = 120;
 const BOOT_LOOP_RESTARTS = 2;
+/**
+ * Remote CLU calls handed to main and not answered yet. Firmware: REMOTE_QUEUE (16) waiting in
+ * udp_server_remote_exec's queue plus the one being sent; a call past it is not sent (nil).
+ * deviation: here a call counts until its result reaches the worker, not until it is sent.
+ */
+const MAX_REMOTE_CALLS_IN_FLIGHT = 17;
 
 class LuaRuntime implements CluRuntime {
   emergency = false;
@@ -37,6 +44,11 @@ class LuaRuntime implements CluRuntime {
   private _bootMilliseconds: number;
   /** VM lifetimes in a row that ended early in os.exit() or a trap (firmware s_lua_boot_crashes). */
   private _earlyRestartCount = 0;
+  /** Firmware udp_server_remote_exec s_next_id: kept across VM lifetimes, never 0. */
+  private _lastRemoteCallId = 0;
+  private readonly _remoteCallsInFlight = new Set<number>();
+  /** Results not yet given to Lua (firmware s_remote_res). */
+  private readonly _remoteResults: RemoteResultMessage[] = [];
 
   constructor(
     readonly settings: LuaRuntimeSettings,
@@ -91,14 +103,30 @@ class LuaRuntime implements CluRuntime {
     return Atomics.load(this._wakeWords, UNWIND_REQUEST) !== UnwindRequest.none;
   }
 
-  receiveCommand(timeoutMs: number): HostToRuntimeMessage | undefined {
+  receiveLuaCall(timeoutMs: number): LuaCallMessage | undefined {
     const wakeCountSeen = Atomics.load(this._wakeWords, WAKE_COUNTER);
-    let received = receiveMessageOnPort(this._commandPort);
-    if (received === undefined && timeoutMs > 0 && !this.isUnwindRequested()) {
+    let call = this._receiveNextLuaCall();
+    if (call === undefined && timeoutMs > 0 && !this.isUnwindRequested()) {
       Atomics.wait(this._wakeWords, WAKE_COUNTER, wakeCountSeen, timeoutMs);
-      received = receiveMessageOnPort(this._commandPort);
+      call = this._receiveNextLuaCall();
     }
-    return received?.message as HostToRuntimeMessage | undefined;
+    return call;
+  }
+
+  sendRemoteCall(ipAddress: string, script: string): number | undefined {
+    if (this._remoteCallsInFlight.size >= MAX_REMOTE_CALLS_IN_FLIGHT) {
+      this._log(LogLevel.warning, `remote queue full, dropped: ${script}`);
+      return undefined;
+    }
+    this._lastRemoteCallId = this._lastRemoteCallId >= 0xffffffff ? 1 : this._lastRemoteCallId + 1;
+    const remoteCallId = this._lastRemoteCallId;
+    this._remoteCallsInFlight.add(remoteCallId);
+    this.post({ type: 'remoteCall', remoteCallId, ipAddress, script });
+    return remoteCallId;
+  }
+
+  takeRemoteResult(): RemoteResultMessage | undefined {
+    return this._remoteResults.shift();
   }
 
   sleep(milliseconds: number): void {
@@ -106,6 +134,18 @@ class LuaRuntime implements CluRuntime {
     for (let remaining = milliseconds; remaining > 0 && !this.isUnwindRequested(); remaining = deadline - performance.now()) {
       Atomics.wait(this._wakeWords, UNWIND_REQUEST, UnwindRequest.none, remaining);
     }
+  }
+
+  /** Read main's messages up to the next req: call; remote results on the way are kept for Lua. */
+  private _receiveNextLuaCall(): LuaCallMessage | undefined {
+    for (let received = receiveMessageOnPort(this._commandPort); received !== undefined;
+      received = receiveMessageOnPort(this._commandPort)) {
+      const message = received.message as HostToRuntimeMessage;
+      if (message.type === 'luaCall') return message;
+      this._remoteCallsInFlight.delete(message.remoteCallId);
+      this._remoteResults.push(message);
+    }
+    return undefined;
   }
 
   /**
@@ -130,6 +170,7 @@ class LuaRuntime implements CluRuntime {
 
   /** Firmware run_vm: MAIN.LUA; on a fatal error BAD_M.LUA and EMERGNCY.LUA in a fresh VM. */
   private async _runVm(): Promise<number> {
+    this._remoteResults.length = 0; // firmware drop_remote_results: their Lua threads died with the old VM
     this.emergency = false;
     this.cluState = CluState.starting;
     let vm = await this._createVm();

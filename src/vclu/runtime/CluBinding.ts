@@ -10,7 +10,7 @@ import type { LuaEncodable, LuaValue } from './lua-wasm/LuaValueCodec.js';
 import { LuaObjectDescriptor, LuaTable } from './lua-wasm/LuaValueCodec.js';
 import type { LuaVm } from './lua-wasm/LuaVm.js';
 import type {
-  CluStateValue, HostToRuntimeMessage, LogLevelValue, LuaRuntimeSettings, RuntimeToHostMessage,
+  CluStateValue, LogLevelValue, LuaCallMessage, LuaRuntimeSettings, RemoteResultMessage, RuntimeToHostMessage,
 } from './LuaBridgeMessages.js';
 import { CluState, LogLevel } from './LuaBridgeMessages.js';
 import { LocalCluClass } from './LocalCluClass.js';
@@ -23,17 +23,28 @@ const SCRIPT_LOG_TAG = 'lua_script';
 const RUNTIME_LOG_TAG = 'lua';
 
 /**
- * Lua-side part of the binding, run before the prelude. __clu.log formats its arguments with
- * tostring (firmware luaL_tolstring), so functions and tables are logged, not rejected by the
- * value codec.
+ * Lua-side part of the binding, run before the prelude.
+ * - __clu.log formats its arguments with tostring (firmware luaL_tolstring), so functions and
+ *   tables are logged, not rejected by the value codec.
+ * - __clu.loop: after the req: calls, the remote CLU results go to __remote_done, each under its
+ *   own pcall (firmware l_loop → drain_events → remote_done_p). The host cannot call into Lua, so
+ *   this part of l_loop is Lua.
  */
-const LOG_FORMATTING_CHUNK = `
-local log_text, select, tostring, concat = __clu.log_text, select, tostring, table.concat
-__clu.log_text = nil
+const BINDING_CHUNK = `
+local log_text, take_remote_result, serve_calls = __clu.log_text, __clu.take_remote_result, __clu.loop
+local select, tostring, concat, pcall = select, tostring, table.concat, pcall
+__clu.log_text, __clu.take_remote_result = nil, nil
 function __clu.log(level, ...)
   local parts = {}
   for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
   log_text(level, concat(parts, "\\t"))
+end
+function __clu.loop()
+  serve_calls()
+  for remote_call_id, result_text in take_remote_result do
+    local ok, err = pcall(__remote_done, remote_call_id, result_text)
+    if not ok then log_text(2, "remote result " .. remote_call_id .. ": " .. tostring(err)) end
+  end
 end
 `;
 
@@ -52,8 +63,12 @@ export interface CluRuntime {
   setWallSeconds(epochSeconds: number): void;
   post(message: RuntimeToHostMessage): void;
   isUnwindRequested(): boolean;
-  /** Next main → worker message, waiting up to @p timeoutMs for one. */
-  receiveCommand(timeoutMs: number): HostToRuntimeMessage | undefined;
+  /** Next req: call from main, waiting up to @p timeoutMs for one. */
+  receiveLuaCall(timeoutMs: number): LuaCallMessage | undefined;
+  /** Hand a remote CLU call to main (firmware cfg.remote): its id, undefined when not sent. */
+  sendRemoteCall(ipAddress: string, script: string): number | undefined;
+  /** Oldest remote call result received and not yet given to Lua. */
+  takeRemoteResult(): RemoteResultMessage | undefined;
   /** Sleep; returns early on an unwind request. */
   sleep(milliseconds: number): void;
 }
@@ -124,16 +139,18 @@ export function installCluBinding(vm: LuaVm, runtime: CluRuntime, rootPath: stri
   });
   vm.registerFunction('millis', () => [Math.floor(runtime.monotonicMilliseconds())]);
   vm.registerFunction('remote', (address, script) => {
-    parseRemoteAddress(address);
-    // No UDP transport for remote CLU calls yet (TODO.md 3.1 RemoteCallClient): as the firmware
-    // without cfg.remote, the call is dropped and returns nil ("not sent").
-    log(LogLevel.warning, RUNTIME_LOG_TAG, `remote call dropped (no transport): ${requireString(script, 2, 'remote')}`);
-    return [];
+    const remoteCallId = runtime.sendRemoteCall(parseRemoteAddress(address), requireString(script, 2, 'remote'));
+    return remoteCallId === undefined ? [] : [remoteCallId]; // nil: not sent
+  });
+  vm.registerFunction('take_remote_result', () => {
+    const remoteResult = runtime.takeRemoteResult();
+    if (remoteResult === undefined) return [];
+    return remoteResult.resultText === null ? [remoteResult.remoteCallId] : [remoteResult.remoteCallId, remoteResult.resultText];
   });
   vm.setCluField('root', rootPath);
   vm.setCluField('sn', runtime.settings.serialNumber);
   vm.setCluField('gate', false);
-  vm.runChunk(LOG_FORMATTING_CHUNK, '=clu_binding');
+  vm.runChunk(BINDING_CHUNK, '=clu_binding');
 }
 
 /** One SYSTEM.Loop tick (firmware l_loop): up to CALLS_PER_LOOP req: calls, the first one awaited. */
@@ -142,10 +159,10 @@ function serveCommands(
   runtime: CluRuntime,
   log: (level: LogLevelValue, tag: string, text: string) => void,
 ): void {
-  let command = runtime.receiveCommand(LOOP_WAIT_MS);
-  for (let servedCount = 1; command !== undefined; servedCount++) {
-    serveLuaCall(vm, runtime, command, log);
-    command = servedCount < CALLS_PER_LOOP ? runtime.receiveCommand(0) : undefined;
+  let call = runtime.receiveLuaCall(LOOP_WAIT_MS);
+  for (let servedCount = 1; call !== undefined; servedCount++) {
+    serveLuaCall(vm, runtime, call, log);
+    call = servedCount < CALLS_PER_LOOP ? runtime.receiveLuaCall(0) : undefined;
   }
 }
 
@@ -153,7 +170,7 @@ function serveCommands(
 function serveLuaCall(
   vm: LuaVm,
   runtime: CluRuntime,
-  call: HostToRuntimeMessage,
+  call: LuaCallMessage,
   log: (level: LogLevelValue, tag: string, text: string) => void,
 ): void {
   let answerText = 'nil';

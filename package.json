@@ -35,7 +35,7 @@
     "build:vclu": "tsc && node scripts/copy-vclu-lua.mjs",
     "prune": "rm -rf dist node_modules",
     "test": "node --test --test-timeout=10000 'test/CipherKey.test.js' 'test/client.test.js' 'test/clu/**/*.test.js' 'test/commands/**/*.test.js' 'test/device/**/*.test.js' 'test/parsers/CLUDataTypeEnum.test.js' 'test/parsers/enums.test.js' 'test/parsers/InterfaceRegistry.test.js' 'test/parsers/OmpProject.test.js' 'test/tfbus/**/*.test.js' 'test/util/**/*.test.js' 'test/vclu/**/*.test.js'",
-    "test:coverage": "node --test --test-timeout=10000 --experimental-test-coverage --test-coverage-include='dist/vclu/**' --test-coverage-exclude='dist/vclu/runtime/lua-wasm/lua53.mjs' --test-coverage-lines=88 'test/vclu/**/*.test.js'",
+    "test:coverage": "node --test --test-timeout=10000 --experimental-test-coverage --test-coverage-include='dist/vclu/**' --test-coverage-exclude='dist/vclu/runtime/lua-wasm/lua53.mjs' --test-coverage-lines=90 'test/vclu/**/*.test.js'",
     "test:full": "node --test --test-timeout=10000 'test/**/*.test.js'"
   },
   "dependencies": {

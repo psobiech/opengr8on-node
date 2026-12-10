@@ -6,6 +6,7 @@ import dgram from 'node:dgram';
 import { CipherKey } from '../../../dist/CipherKey.js';
 import { RemoteCallClient } from '../../../dist/vclu/udp/RemoteCallClient.js';
 import { Logger } from '../../../dist/vclu/log/Logger.js';
+import { createSeededRandom } from '../helpers/seededRandom.js';
 
 const PEER_ADDRESS = '127.0.0.1';
 const OUR_ADDRESS = '192.168.1.20';
@@ -93,6 +94,29 @@ describe('RemoteCallClient', () => {
     assert.deepEqual(peerRequests.map((request) => request.text.split(':')[3]), ['first', 'second']);
   });
 
+  it('property: accepts a result only for its own session', async () => {
+    const random = createSeededRandom();
+    const quickClient = new RemoteCallClient({
+      projectKey: () => projectKey,
+      localAddressTowards: () => OUR_ADDRESS,
+      peerPort: peerSocket.address().port,
+      timeoutMs: 80,
+      log: new Logger({ sinks: [] }).tagged('udp'),
+    });
+    await quickClient.start();
+    try {
+      for (let i = 0; i < 15; i++) {
+        resetPeer((request) => {
+          const session = sessionOf(request);
+          for (let j = 0; j < 8; j++) answer(request, projectKey.encrypt(Buffer.from(wrongAnswer(random, session))));
+        });
+        assert.equal(await quickClient.call(PEER_ADDRESS, 'x()'), null, `seed ${random.seed}: accepted another session`);
+      }
+    } finally {
+      quickClient.close();
+    }
+  });
+
   it('returns null once closed', async () => {
     const closedClient = new RemoteCallClient({
       projectKey: () => projectKey,
@@ -117,6 +141,20 @@ describe('RemoteCallClient', () => {
 
 function sessionOf(request) {
   return request.text.split(':')[2];
+}
+
+/** A reply that must not count: another session, our session in the wrong place, or not a resp:. */
+function wrongAnswer(random, session) {
+  let otherSession = random.bytes(4).toString('hex');
+  if (otherSession === session) otherSession = (Number.parseInt(session, 16) ^ 1).toString(16).padStart(8, '0');
+  return random.pick([
+    `resp:${PEER_ADDRESS}:${otherSession}:1`,
+    `resp:${PEER_ADDRESS}:${session.slice(0, 7)}:1`,
+    `resp:${PEER_ADDRESS}:${session}1:1`,
+    `resp:${session}:1`,
+    `req:${PEER_ADDRESS}:${session}:1`,
+    `resp_reset:${PEER_ADDRESS}:${session}:1`,
+  ]);
 }
 
 function bindSocket(address) {

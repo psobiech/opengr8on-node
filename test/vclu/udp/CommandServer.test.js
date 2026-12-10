@@ -9,6 +9,7 @@ import { CommandServer, LUA_CALL_TIMEOUT_MS } from '../../../dist/vclu/udp/Comma
 import { KeyRing } from '../../../dist/vclu/udp/KeyRing.js';
 import { SetupWindow } from '../../../dist/vclu/udp/SetupWindow.js';
 import { Logger, LogLevel } from '../../../dist/vclu/log/Logger.js';
+import { createSeededRandom } from '../helpers/seededRandom.js';
 
 const SERIAL_NUMBER = 0x0c0ffee1;
 const MAC_ADDRESS = 'A1B2C3D4E5F6';
@@ -341,6 +342,110 @@ describe('CommandServer setup window', () => {
   });
 });
 
+// Security invariants (firmware README "Bezpieczeństwo") over seeded random frames; a failure
+// names the seed, rerun with PROPERTY_SEED=<seed>.
+describe('CommandServer security properties', () => {
+  const FRAME_COUNT = 400;
+
+  it('answers random frames only with resp… or a discovery reply', async () => {
+    const random = createSeededRandom();
+    const harness = createHarness();
+    const requestIVs = [];
+    for (let i = 0; i < FRAME_COUNT; i++) {
+      await harness.commandServer.handleDatagram(randomDatagram(random, harness, requestIVs), OM_ADDRESS, 1234);
+    }
+    await delay(DISCOVERY_COPIES_WAIT_MS); // queued discovery copies
+    const answerKeys = [
+      CipherKey.DEFAULT_BROADCAST, // broadcast req_set_clu_ip
+      PROJECT_KEY,
+      ...harness.savedKeys,
+      ...harness.temporaryKeysSeen,
+      ...requestIVs.map((iv) => CipherKey.DEFAULT_BROADCAST.withIV(iv)),
+    ];
+    for (const { datagram } of harness.sent) {
+      const allowed = answerKeys.some((key) => isAllowedAnswer(key.decrypt(datagram)));
+      assert.ok(allowed, `seed ${random.seed}: an answer that is not resp… or a discovery reply`);
+    }
+    assert.ok(harness.sent.length > 0, `seed ${random.seed}: no frame got an answer`);
+    harness.commandServer.close();
+  });
+
+  it('outside the setup window: no re-key, IP change, TFTP or discovery; the temporary key decrypts nothing', async () => {
+    const random = createSeededRandom();
+    const harness = createHarness({ setupWindowSeconds: SETUP_WINDOW_SECONDS });
+    const temporaryKey = harness.keyRing.issueTemporaryKey();
+    harness.nowMilliseconds = SETUP_WINDOW_SECONDS * 1000;
+    for (let i = 0; i < FRAME_COUNT; i++) {
+      const sentBefore = harness.sent.length;
+      const luaCallsBefore = harness.luaCalls.length;
+      const plaintext = randomPlaintext(random, []);
+      await harness.commandServer.handleDatagram(temporaryKey.encrypt(plaintext), OM_ADDRESS, 1234);
+      assert.equal(harness.sent.length, sentBefore, `seed ${random.seed}: answered under the temporary key: ${plaintext}`);
+      assert.equal(harness.luaCalls.length, luaCallsBefore, `seed ${random.seed}: ran a script under the temporary key`);
+      const otherKey = random.pick([CipherKey.DEFAULT_BROADCAST, PROJECT_KEY]);
+      await harness.commandServer.handleDatagram(otherKey.encrypt(randomPlaintext(random, [])), OM_ADDRESS, 1234);
+    }
+    await delay(200); // a discovery reply would be out by now
+    assert.deepEqual(harness.savedKeys, [], `seed ${random.seed}: re-keyed`);
+    assert.deepEqual(harness.storedAddresses, [], `seed ${random.seed}: IP change stored`);
+    assert.equal(harness.tftpPeer, null, `seed ${random.seed}: TFTP opened`);
+    assert.deepEqual(harness.diagnosticPackAddresses, [], `seed ${random.seed}: diagnostic pack written`);
+    assert.ok(!harness.sent.some(({ datagram }) => isDiscoveryReply(CipherKey.DEFAULT_BROADCAST.decrypt(datagram))));
+  });
+
+  it('the broadcast key never resets, re-keys, runs scripts or opens TFTP', async () => {
+    const random = createSeededRandom();
+    const harness = createHarness();
+    for (let i = 0; i < FRAME_COUNT; i++) {
+      await harness.commandServer.handleDatagram(CipherKey.DEFAULT_BROADCAST.encrypt(randomPlaintext(random, [])), OM_ADDRESS, 1234);
+    }
+    assert.equal(harness.reloads, 0, `seed ${random.seed}: reset`);
+    assert.deepEqual(harness.savedKeys, [], `seed ${random.seed}: re-keyed`);
+    assert.deepEqual(harness.luaCalls, [], `seed ${random.seed}: ran a script`);
+    assert.equal(harness.tftpPeer, null, `seed ${random.seed}: TFTP opened`);
+    assert.equal(harness.moduleRefreshes, 0, `seed ${random.seed}: modules refreshed`);
+    harness.commandServer.close();
+  });
+});
+
+const TEXT_COMMANDS = [
+  'req', 'req_reset', 'req_set_clu_ip', 'req_start_ftp', 'req_tftp_stop', 'req_diagnostic_refresh',
+  'req_refresh_modules', 'req_gen_measurements', 'req_foo', 'resp', 'resp_reset', 'hello', '',
+];
+const KEYED_COMMANDS = ['req_discovery_clu', 'req_set_key', 'resp_discovery_clu', 'req_other'];
+const TEXT_CHARACTERS = 'abcf0129:.\r\n ()"x';
+
+/** A random datagram: a random plaintext under a random known key, or raw random bytes. */
+function randomDatagram(random, harness, requestIVs) {
+  if (random.nextInt(8) === 0) return random.bytes(random.nextInt(64));
+  const keys = [CipherKey.DEFAULT_BROADCAST, harness.keyRing.projectKey, harness.keyRing.issueTemporaryKey()];
+  harness.temporaryKeysSeen.push(harness.keyRing.temporaryKey);
+  return random.pick(keys).encrypt(randomPlaintext(random, requestIVs));
+}
+
+/** A mutated command frame: text (`command:random text`) or keyed (`enc:iv:command:tail`). */
+function randomPlaintext(random, requestIVs) {
+  if (random.nextInt(3) === 0) {
+    const iv = random.bytes(16);
+    requestIVs.push(iv);
+    const tail = random.bytes(random.nextInt(24));
+    return Buffer.concat([random.bytes(32), Buffer.from(':'), iv, Buffer.from(`:${random.pick(KEYED_COMMANDS)}:`), tail]);
+  }
+  const command = random.pick(TEXT_COMMANDS);
+  const separator = random.nextInt(4) === 0 ? '' : ':';
+  const serialNumberField = random.nextInt(3) === 0 ? `${hex8(SERIAL_NUMBER)}:` : '';
+  const randomText = Array.from({ length: random.nextInt(40) }, () => random.pick(TEXT_CHARACTERS)).join('');
+  return Buffer.from(`${command}${separator}${serialNumberField}${randomText}`);
+}
+
+function isAllowedAnswer(plaintext) {
+  return plaintext !== null && (plaintext.subarray(0, 4).toString('latin1') === 'resp' || isDiscoveryReply(plaintext));
+}
+
+function isDiscoveryReply(plaintext) {
+  return plaintext !== null && plaintext.subarray(50, 68).toString('latin1') === 'resp_discovery_clu';
+}
+
 /**
  * A CommandServer with recording fakes. Peers on 10/8 are reached through "WiFi"
  * (WIFI_ADDRESS), everything else through "Ethernet" (ETHERNET_ADDRESS).
@@ -365,6 +470,8 @@ function createHarness({
     diagnosticPackAddresses: [],
     moduleRefreshes: 0,
     tftpPeer: null,
+    /** Temporary keys handed out (property tests: a set_key drops one, a discovery makes the next). */
+    temporaryKeysSeen: [],
     /** Encrypt @p plaintext under @p key and hand it to the server as from address:1234. */
     async receive(key, plaintext, fromAddress) {
       const plaintextBuffer = Buffer.isBuffer(plaintext) ? plaintext : Buffer.from(plaintext);

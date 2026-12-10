@@ -108,8 +108,8 @@ export class TFTPServer {
     }
   }
 
-  private _errorTo(addr: string, port: number, code: number, message: string): void {
-    this._socket?.send(errorPacket(code, message), port, addr);
+  private _errorTo(address: string, port: number, code: number, message: string): void {
+    this._socket?.send(errorPacket(code, message), port, address);
   }
 
   /** Resolve a TFTP path within server root. Returns null if outside root. */

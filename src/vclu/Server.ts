@@ -1,6 +1,6 @@
 import dgram from 'node:dgram';
 import { randomBytes as nodeRandomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TFTPServer } from './TFTPServer.js';
 import { LuaHost } from './runtime/LuaHost.js';
@@ -45,7 +45,7 @@ export interface ServerOptions {
 }
 
 export class Server {
-  private readonly _opts: ServerOptions;
+  private readonly _options: ServerOptions;
   private readonly _luaHost: LuaHost;
   private readonly _logger: Logger;
   private readonly _serverLog: TaggedLogger;
@@ -61,21 +61,21 @@ export class Server {
 
   private _closed = false;
 
-  constructor(opts: ServerOptions) {
-    this._opts = opts;
-    this._projectCipherKey = new CipherKey(opts.projectKey, opts.projectIV);
+  constructor(options: ServerOptions) {
+    this._options = options;
+    this._projectCipherKey = new CipherKey(options.projectKey, options.projectIV);
     this._unicastKeys = [this._projectCipherKey];
     this._broadcastKeys = [CipherKey.DEFAULT_BROADCAST, this._projectCipherKey];
 
-    const stateStore = new StateStore(opts.stateDirectory);
+    const stateStore = new StateStore(options.stateDirectory);
     const clock = new VirtualClock();
     this._logger = new Logger({ wallMilliseconds: () => clock.wallMilliseconds() });
     this._serverLog = this._logger.tagged('server');
     clock.offsetMilliseconds = readClockOffset(stateStore, this._serverLog);
     // Lua runs MAIN.LUA from a:\ (firmware CLU_FS_ROOT "/a"), EMERGNCY.LUA after a failure.
     this._luaHost = new LuaHost({
-      aDriveDirectory: resolve(opts.rootDirectory, 'a'),
-      serialNumber: opts.serialNumber,
+      aDriveDirectory: resolve(options.rootDirectory, 'a'),
+      serialNumber: options.serialNumber,
       clock,
       logger: this._logger,
       onReport: (address, port, body) => this._sendReport(address, port, body),
@@ -95,7 +95,7 @@ export class Server {
   async start(): Promise<void> {
     await this._luaHost.start();
     await this._bindSockets();
-    this._serverLog.info(`VCLU listening on ${this._opts.localAddress}:${this._opts.port ?? COMMAND_PORT}`);
+    this._serverLog.info(`VCLU listening on ${this._options.localAddress}:${this._options.port ?? COMMAND_PORT}`);
   }
 
   private async _bindSockets(): Promise<void> {
@@ -103,18 +103,18 @@ export class Server {
     this._commandSocket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
     this._responseSocket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
 
-    await bindSocket(this._broadcastSocket, '0.0.0.0', this._opts.port ?? COMMAND_PORT);
+    await bindSocket(this._broadcastSocket, '0.0.0.0', this._options.port ?? COMMAND_PORT);
     this._broadcastSocket.setBroadcast(true);
 
-    await bindSocket(this._commandSocket, this._opts.localAddress, this._opts.port ?? COMMAND_PORT);
+    await bindSocket(this._commandSocket, this._options.localAddress, this._options.port ?? COMMAND_PORT);
 
-    await bindSocket(this._responseSocket, this._opts.localAddress, 0);
+    await bindSocket(this._responseSocket, this._options.localAddress, 0);
 
-    this._broadcastSocket.on('message', (msg, rinfo) =>
-      this._handleIncoming(msg, rinfo.address, rinfo.port, true),
+    this._broadcastSocket.on('message', (datagram, remoteInfo) =>
+      this._handleIncoming(datagram, remoteInfo.address, remoteInfo.port, true),
     );
-    this._commandSocket.on('message', (msg, rinfo) =>
-      this._handleIncoming(msg, rinfo.address, rinfo.port, false),
+    this._commandSocket.on('message', (datagram, remoteInfo) =>
+      this._handleIncoming(datagram, remoteInfo.address, remoteInfo.port, false),
     );
   }
 
@@ -139,29 +139,29 @@ export class Server {
   }
 
   private async _dispatch(
-    buf: Buffer,
-    fromAddr: string,
+    frame: Buffer,
+    fromAddress: string,
     fromPort: number,
     isBroadcast: boolean,
     usedKey: InstanceType<typeof CipherKey>,
   ): Promise<void> {
     try {
       // DiscoverCLU (broadcast only)
-      if (DiscoverCLUsCommand.requestMatches(buf)) {
-        const cmd = DiscoverCLUsCommand.requestFromBuffer(buf);
-        if (cmd) {
-          const resp = this._onDiscover(cmd);
-          if (resp) this._sendEncrypted(resp.key, resp.cmd.toBuffer(), fromAddr, fromPort);
+      if (DiscoverCLUsCommand.requestMatches(frame)) {
+        const command = DiscoverCLUsCommand.requestFromBuffer(frame);
+        if (command) {
+          const answer = this._onDiscover(command);
+          if (answer) this._sendEncrypted(answer.key, answer.command.toBuffer(), fromAddress, fromPort);
           return;
         }
       }
 
       // SetIP — both broadcast and unicast
-      if (SetIpCommand.requestMatches(buf)) {
-        const cmd = SetIpCommand.requestFromBuffer(buf);
-        if (cmd) {
-          const resp = this._onSetIp(cmd, isBroadcast, usedKey);
-          if (resp) this._sendEncrypted(resp.key, resp.cmd.toBuffer(), fromAddr, fromPort);
+      if (SetIpCommand.requestMatches(frame)) {
+        const command = SetIpCommand.requestFromBuffer(frame);
+        if (command) {
+          const answer = this._onSetIp(command, isBroadcast, usedKey);
+          if (answer) this._sendEncrypted(answer.key, answer.command.toBuffer(), fromAddress, fromPort);
           return;
         }
       }
@@ -169,82 +169,82 @@ export class Server {
       if (isBroadcast) return; // no further unicast-only commands on broadcast
 
       // SetKey
-      if (SetKeyCommand.requestMatches(buf)) {
-        const cmd = SetKeyCommand.requestFromBuffer(buf);
-        if (cmd) {
-          const resp = this._onSetKey(cmd, usedKey);
-          if (resp) this._sendEncrypted(resp.key, resp.cmd.toBuffer(), fromAddr, fromPort);
+      if (SetKeyCommand.requestMatches(frame)) {
+        const command = SetKeyCommand.requestFromBuffer(frame);
+        if (command) {
+          const answer = this._onSetKey(command);
+          if (answer) this._sendEncrypted(answer.key, answer.command.toBuffer(), fromAddress, fromPort);
           return;
         }
       }
 
       // Reset
-      if (ResetCommand.requestMatches(buf)) {
-        const cmd = ResetCommand.requestFromBuffer(buf);
-        if (cmd) {
-          const resp = this._onReset();
-          if (resp) this._sendEncrypted(resp.key, resp.cmd.toBuffer(), fromAddr, fromPort);
+      if (ResetCommand.requestMatches(frame)) {
+        const command = ResetCommand.requestFromBuffer(frame);
+        if (command) {
+          const answer = this._onReset();
+          if (answer) this._sendEncrypted(answer.key, answer.command.toBuffer(), fromAddress, fromPort);
           this._luaHost.reload();
           return;
         }
       }
 
       // LuaScript
-      if (LuaScriptCommand.requestMatches(buf)) {
-        const cmd = LuaScriptCommand.requestFromBuffer(buf);
-        if (cmd) {
-          await this._onLuaScript(cmd, fromAddr, fromPort, usedKey);
+      if (LuaScriptCommand.requestMatches(frame)) {
+        const command = LuaScriptCommand.requestFromBuffer(frame);
+        if (command) {
+          await this._onLuaScript(command, fromAddress, fromPort, usedKey);
           return;
         }
       }
 
       // TFTP / Measurements — only with project key
       if (usedKey === this._projectCipherKey) {
-        if (StartTFTPdCommand.requestMatches(buf)) {
+        if (StartTFTPdCommand.requestMatches(frame)) {
           await this._startTftp();
-          this._sendEncrypted(usedKey, StartTFTPdCommand.response().toBuffer(), fromAddr, fromPort);
+          this._sendEncrypted(usedKey, StartTFTPdCommand.response().toBuffer(), fromAddress, fromPort);
           return;
         }
-        if (StopTFTPdCommand.requestMatches(buf)) {
+        if (StopTFTPdCommand.requestMatches(frame)) {
           this._stopTftp();
-          this._sendEncrypted(usedKey, StopTFTPdCommand.response().toBuffer(), fromAddr, fromPort);
+          this._sendEncrypted(usedKey, StopTFTPdCommand.response().toBuffer(), fromAddress, fromPort);
           return;
         }
-        if (GenerateMeasurementsCommand.requestMatches(buf)) {
-          const cmd = GenerateMeasurementsCommand.requestFromBuffer(buf);
-          if (cmd) {
+        if (GenerateMeasurementsCommand.requestMatches(frame)) {
+          const command = GenerateMeasurementsCommand.requestFromBuffer(frame);
+          if (command) {
             await this._startTftp();
-            const resp = GenerateMeasurementsCommand.response(
-              this._opts.localAddress,
-              cmd.sessionId,
+            const answer = GenerateMeasurementsCommand.response(
+              this._options.localAddress,
+              command.sessionId,
               RESPONSE_OK,
             );
-            this._sendEncrypted(this._projectCipherKey, resp.toBuffer(), fromAddr, fromPort);
+            this._sendEncrypted(this._projectCipherKey, answer.toBuffer(), fromAddress, fromPort);
             return;
           }
         }
       }
 
       // Unknown — send error
-      this._sendEncrypted(usedKey, ErrorCommand.response().toBuffer(), fromAddr, fromPort);
+      this._sendEncrypted(usedKey, ErrorCommand.response().toBuffer(), fromAddress, fromPort);
     } catch (error) {
       this._serverLog.error(`dispatch error: ${describeError(error)}`);
     }
   }
 
-  private _onDiscover(cmd: { encrypted: Buffer; iv: Buffer }) {
-    const decrypted = this._projectCipherKey.decrypt(cmd.encrypted);
+  private _onDiscover(command: { encrypted: Buffer; iv: Buffer }) {
+    const decrypted = this._projectCipherKey.decrypt(command.encrypted);
     const hash = discoverHash(decrypted ?? nodeRandomBytes(30));
-    const tempKey = this._generateTemporaryKey();
-    const responseEncrypted = tempKey.encrypt(hash);
+    const temporaryKey = this._generateTemporaryKey();
+    const responseEncrypted = temporaryKey.encrypt(hash);
 
     return {
-      key: CipherKey.DEFAULT_BROADCAST.withIV(cmd.iv),
-      cmd: DiscoverCLUsCommand.response(
+      key: CipherKey.DEFAULT_BROADCAST.withIV(command.iv),
+      command: DiscoverCLUsCommand.response(
         responseEncrypted,
-        tempKey.getIV(),
-        this._opts.serialNumber,
-        this._opts.macAddress,
+        temporaryKey.getIV(),
+        this._options.serialNumber,
+        this._options.macAddress,
       ),
     };
   }
@@ -255,135 +255,112 @@ export class Server {
     }
     // Firmware on_discovery: the temporary key is the device key default_key(PIN) with a fresh
     // IV. OM checks the discovery hash against it ("known CLU") and may re-key under it.
-    const tempKey = CipherKey.getInitialCipherKey(this._temporaryIV, this._opts.pin);
-    this._unicastKeys = [tempKey, this._projectCipherKey];
-    this._broadcastKeys = [CipherKey.DEFAULT_BROADCAST, tempKey, this._projectCipherKey];
+    const temporaryKey = CipherKey.getInitialCipherKey(this._temporaryIV, this._options.pin);
+    this._unicastKeys = [temporaryKey, this._projectCipherKey];
+    this._broadcastKeys = [CipherKey.DEFAULT_BROADCAST, temporaryKey, this._projectCipherKey];
     this._persistKeys();
-    return tempKey;
+    return temporaryKey;
   }
 
   private _onSetIp(
-    cmd: { serialNumber: number; ipAddress: string },
+    command: { serialNumber: number; ipAddress: string },
     isBroadcast: boolean,
     usedKey: InstanceType<typeof CipherKey>,
   ) {
-    if (cmd.serialNumber === this._opts.serialNumber) {
-      if (cmd.ipAddress === this._opts.localAddress) {
+    if (command.serialNumber === this._options.serialNumber) {
+      if (command.ipAddress === this._options.localAddress) {
         return {
           key: usedKey,
-          cmd: SetIpCommand.response(this._opts.serialNumber, this._opts.localAddress),
+          command: SetIpCommand.response(this._options.serialNumber, this._options.localAddress),
         };
       }
     }
     if (isBroadcast) return null;
-    return { key: usedKey, cmd: ErrorCommand.response() };
+    return { key: usedKey, command: ErrorCommand.response() };
   }
 
-  private _onSetKey(
-    cmd: { key: Buffer; iv: Buffer },
-    _oldKey: InstanceType<typeof CipherKey>,
-  ) {
-    const newKey = new CipherKey(cmd.key, cmd.iv);
+  private _onSetKey(command: { key: Buffer; iv: Buffer }) {
+    const newKey = new CipherKey(command.key, command.iv);
     this._temporaryIV = null;
     this._projectCipherKey = newKey;
     this._unicastKeys = [newKey];
     this._broadcastKeys = [CipherKey.DEFAULT_BROADCAST, newKey];
     this._persistKeys();
     // OM decrypts the set_key answer with the NEW key (com.grenton.om.commands.clu.G).
-    return { key: newKey, cmd: SetKeyCommand.response() };
+    return { key: newKey, command: SetKeyCommand.response() };
   }
 
   private _onReset() {
     this._unicastKeys = [this._projectCipherKey];
-    return { key: this._projectCipherKey, cmd: ResetCommand.response(this._opts.localAddress) };
+    return { key: this._projectCipherKey, command: ResetCommand.response(this._options.localAddress) };
   }
 
   private async _onLuaScript(
-    cmd: { script: string; sessionId: number; ipAddress: string },
-    fromAddr: string,
+    command: { script: string; sessionId: number; ipAddress: string },
+    fromAddress: string,
     fromPort: number,
     usedKey: InstanceType<typeof CipherKey>,
   ): Promise<void> {
-    const script = cmd.script;
+    const script = command.script;
     const isCheckAlive = script.toLowerCase() === 'checkalive()';
 
     // Only allow checkAlive() for non-project keys
     if (usedKey !== this._projectCipherKey && usedKey !== this._unicastKeys[0]) {
       if (!isCheckAlive) {
-        this._sendEncrypted(usedKey, ErrorCommand.response().toBuffer(), fromAddr, fromPort);
+        this._sendEncrypted(usedKey, ErrorCommand.response().toBuffer(), fromAddress, fromPort);
         return;
       }
     }
 
     // Firmware on_lua: no answer from the Lua VM in time -> "false" for checkAlive() (runtime busy /
     // not ready), "nil" for anything else.
-    const returnStr = await this._luaHost.call(script, fromAddr, LUA_CALL_TIMEOUT_MS)
+    const resultText = await this._luaHost.call(script, fromAddress, LUA_CALL_TIMEOUT_MS)
       .catch(() => (isCheckAlive ? 'false' : 'nil'));
 
-    const response = LuaScriptCommand.response(this._opts.localAddress, cmd.sessionId, returnStr);
-    this._sendEncrypted(usedKey, response.toBuffer(), fromAddr, fromPort);
+    const response = LuaScriptCommand.response(this._options.localAddress, command.sessionId, resultText);
+    this._sendEncrypted(usedKey, response.toBuffer(), fromAddress, fromPort);
   }
 
-  /** Firmware udp_server_send_report: `resp:0.0.0.0:00000000:<body>` under the project key. */
+  /** Firmware udp_server_send_report: `answer:0.0.0.0:00000000:<body>` under the project key. */
   private _sendReport(address: string, port: number, body: string): void {
-    const cmd = LuaScriptCommand.response(REPORT_ADDRESS, REPORT_SESSION_ID, body);
-    this._sendEncrypted(this._projectCipherKey, cmd.toBuffer(), address, port);
+    const command = LuaScriptCommand.response(REPORT_ADDRESS, REPORT_SESSION_ID, body);
+    this._sendEncrypted(this._projectCipherKey, command.toBuffer(), address, port);
   }
 
   private _sendEncrypted(
     key: InstanceType<typeof CipherKey>,
-    buf: Buffer,
+    frame: Buffer,
     address: string,
     port: number,
   ): void {
     if (this._responseSocket == null || this._closed) return;
-    const encrypted: Buffer = key.encrypt(buf);
-    this._responseSocket.send(encrypted, port, address, (err) => {
-      if (err) this._serverLog.error(`send error: ${describeError(err)}`);
+    const encrypted: Buffer = key.encrypt(frame);
+    this._responseSocket.send(encrypted, port, address, (sendError) => {
+      if (sendError) this._serverLog.error(`send error: ${describeError(sendError)}`);
     });
   }
 
   private _persistKeys(): void {
     try {
       // keys.json lives one level above rootDirectory (i.e., in runtimeDirectory)
-      const dir = resolve(this._opts.rootDirectory, '..');
-      mkdirSync(dir, { recursive: true });
-      const keysPath = resolve(dir, 'keys.json');
-      const data = {
+      const runtimeDirectory = resolve(this._options.rootDirectory, '..');
+      mkdirSync(runtimeDirectory, { recursive: true });
+      const keysPath = resolve(runtimeDirectory, 'keys.json');
+      const storedKeys = {
         key:       this._projectCipherKey.getSecretKey().toString('base64'),
         iv:        this._projectCipherKey.getIV().toString('base64'),
-        defaultIV: (this._opts.deviceIV ?? this._projectCipherKey.getIV()).toString('base64'),
-        pin:       this._opts.pin.toString('base64'),
+        defaultIV: (this._options.deviceIV ?? this._projectCipherKey.getIV()).toString('base64'),
+        pin:       this._options.pin.toString('base64'),
       };
-      writeFileSync(keysPath, JSON.stringify(data), 'utf8');
+      writeFileSync(keysPath, JSON.stringify(storedKeys), 'utf8');
     } catch (error) {
       this._serverLog.error(`persist keys error: ${describeError(error)}`);
     }
   }
 
-  /** Load persisted keys from disk (optional, call before start()). */
-  static loadKeys(keysPath: string): Partial<Pick<ServerOptions, 'projectKey' | 'projectIV'>> {
-    if (!existsSync(keysPath)) return {};
-    try {
-      const data = JSON.parse(readFileSync(keysPath, 'utf8')) as {
-        key?: string; iv?: string;
-        projectKey?: string; projectIV?: string;
-      };
-      const result: Partial<Pick<ServerOptions, 'projectKey' | 'projectIV'>> = {};
-      // Support both Java format (key/iv) and legacy Node format (projectKey/projectIV)
-      const key = data.key ?? data.projectKey;
-      const iv = data.iv ?? data.projectIV;
-      if (key) result.projectKey = Buffer.from(key, 'base64');
-      if (iv) result.projectIV  = Buffer.from(iv, 'base64');
-      return result;
-    } catch {
-      return {};
-    }
-  }
-
   private async _startTftp(): Promise<void> {
     if (this._tftpServer != null) return;
-    this._tftpServer = new TFTPServer(this._opts.rootDirectory, undefined, undefined, this._logger.tagged('tftp'));
+    this._tftpServer = new TFTPServer(this._options.rootDirectory, undefined, undefined, this._logger.tagged('tftp'));
     try {
       await this._tftpServer.start();
       this._serverLog.info(`TFTP server started on port ${this._tftpServer.port}`);

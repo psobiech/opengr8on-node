@@ -4,7 +4,6 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TFTPServer } from './TFTPServer.js';
 import { LuaHost } from './runtime/LuaHost.js';
-import { ProjectRegistry } from './ProjectRegistry.js';
 
 import { CipherKey } from '../CipherKey.js';
 import { DiscoverCLUsCommand, hash as discoverHash } from '../commands/DiscoverCLUsCommand.js';
@@ -36,8 +35,6 @@ export interface ServerOptions {
   /** Device PIN (8 ASCII characters); the temporary key after discovery is derived from it. */
   pin: Buffer;
   privateKey?: Buffer;
-  /** Path to project.omp or system.xml for ProjectRegistry. */
-  projectOmpPath?: string;
 }
 
 export class Server {
@@ -52,7 +49,6 @@ export class Server {
   private _commandSocket: dgram.Socket | null = null;
   private _responseSocket: dgram.Socket | null = null;
   private _tftpServer: TFTPServer | null = null;
-  private _registry: ProjectRegistry = ProjectRegistry.empty();
 
   private _closed = false;
 
@@ -75,17 +71,12 @@ export class Server {
   }
 
   async start(): Promise<void> {
-    if (this._opts.projectOmpPath) {
-      this._registry = await ProjectRegistry.loadFromOmp(this._opts.projectOmpPath);
-    }
     await this._luaHost.start();
     await this._bindSockets();
     console.info(
       `[Server] VCLU listening on ${this._opts.localAddress}:${this._opts.port ?? COMMAND_PORT}`,
     );
   }
-
-  get registry(): ProjectRegistry { return this._registry; }
 
   private async _bindSockets(): Promise<void> {
     this._broadcastSocket = dgram.createSocket({ type: 'udp4', reuseAddr: true });

@@ -11,11 +11,10 @@
  *   runtime/root/a/config.txt  — device config in hex text format
  *   runtime/root/a/MAIN.LUA   — main Lua script (uploaded by OM; without it the Lua VM idles)
  *   runtime/root/a/EMERGNCY.LUA — runs when MAIN.LUA fails (kept as BAD_M.LUA)
- *   runtime/project.omp        — Grenton project file (optional)
  */
 
 import { resolve, join } from 'node:path';
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 
 import { readOrGenerateKeys, readOrGenerateDeviceConfig } from '../dist/vclu/Config.js';
 import { getLocalIPv4Interfaces, getInterfaceByName, getInterfaceByAddress } from '../dist/util/networkInterfaces.js';
@@ -54,9 +53,6 @@ console.info(`[vclu] Interface: ${networkInterface.name} (${networkInterface.add
 const deviceConfig = readOrGenerateDeviceConfig(aDriveDirectory, networkInterface.mac);
 console.info(`[vclu] Serial number: ${deviceConfig.sn.toString(16).padStart(8, '0')}`);
 
-// ── Project registry ──────────────────────────────────────────────────────────
-const projectOmpPath = join(runtimeDirectory, 'project.omp');
-
 // ── Start server ──────────────────────────────────────────────────────────────
 const server = new Server({
   rootDirectory:    rootDirectory,
@@ -67,7 +63,6 @@ const server = new Server({
   projectIV:        keys.iv,
   deviceIV:         keys.defaultIV,
   pin:              keys.pin,
-  projectOmpPath:   existsSync(projectOmpPath) ? projectOmpPath : undefined,
 });
 
 await server.start();

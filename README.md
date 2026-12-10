@@ -250,8 +250,11 @@ runtime/keys.json             — klucze AES (generowane automatycznie)
 runtime/root/a/CONFIG.JSON    — konfiguracja urządzenia (generowana automatycznie)
 runtime/root/a/MAIN.LUA       — główny skrypt Lua
 runtime/root/a/EMERGNCY.LUA   — skrypt awaryjny
-runtime/project.omp           — plik projektu Grenton (opcjonalny)
 ```
+
+Od wersji 0.2.0 główny eksport `opengr8on-node` nie zawiera już klas obiektów vCLU z portu Javy
+(`VirtualObject`, `Timer`, `Storage`, `HttpRequest`, …): model obiektów to Lua z firmware
+(`external/clu-esp32`). `opengr8on-node/client` bez zmian.
 
 ### Licencje
 
@@ -521,8 +524,11 @@ runtime/keys.json             — AES keys (auto-generated on first run)
 runtime/root/a/CONFIG.JSON    — device config (auto-generated on first run)
 runtime/root/a/MAIN.LUA       — main Lua script
 runtime/root/a/EMERGNCY.LUA   — emergency fallback script
-runtime/project.omp           — Grenton project file (optional)
 ```
+
+Since 0.2.0 the root `opengr8on-node` export no longer contains the vCLU object classes of the Java
+port (`VirtualObject`, `Timer`, `Storage`, `HttpRequest`, …): the object model is the firmware Lua
+(`external/clu-esp32`). `opengr8on-node/client` is unchanged.
 
 ### Licenses
 

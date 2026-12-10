@@ -37,6 +37,8 @@ export interface LuaRuntimeSettings {
   memoryLimitBytes: number;
   /** VirtualClock offset at start (persisted SetDateTime). */
   clockOffsetMilliseconds: number;
+  /** Lua boot loop across process restarts (firmware cfg.skip_main_script): first VM skips MAIN.LUA. */
+  skipMainScript: boolean;
 }
 
 export interface LuaRuntimeWorkerData {

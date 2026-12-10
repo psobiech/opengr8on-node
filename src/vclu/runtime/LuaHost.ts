@@ -80,8 +80,11 @@ export class LuaHost {
     return this._cluState;
   }
 
-  /** Start the worker; resolves when its first VM is starting, rejects if the worker fails before. */
-  start(): Promise<void> {
+  /**
+   * Start the worker; resolves when its first VM is starting, rejects if the worker fails before.
+   * @param skipMainScript the process boot-loops (diag/LuaBootLoop.ts): the first VM skips MAIN.LUA.
+   */
+  start({ skipMainScript = false }: { skipMainScript?: boolean } = {}): Promise<void> {
     const channel = new MessageChannel();
     this._commandPort = channel.port1;
     const workerData: LuaRuntimeWorkerData = {
@@ -91,6 +94,7 @@ export class LuaHost {
         firmwareVersion: this._options.firmwareVersion ?? DEFAULT_FIRMWARE_VERSION,
         memoryLimitBytes: this._options.memoryLimitBytes ?? DEFAULT_MEMORY_LIMIT_BYTES,
         clockOffsetMilliseconds: this.clock.offsetMilliseconds,
+        skipMainScript,
       },
       wakeWords: this._wakeWords.buffer as SharedArrayBuffer,
       commandPort: channel.port2,

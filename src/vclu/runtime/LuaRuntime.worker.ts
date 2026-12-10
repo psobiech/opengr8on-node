@@ -57,6 +57,7 @@ class LuaRuntime implements CluRuntime {
     private readonly _firmwareLua: { prelude: Buffer; objects: Buffer },
   ) {
     this._clock = new VirtualClock(settings.clockOffsetMilliseconds);
+    if (settings.skipMainScript) this._earlyRestartCount = BOOT_LOOP_RESTARTS;
     this._bootMilliseconds = this._clock.monotonicMilliseconds();
   }
 

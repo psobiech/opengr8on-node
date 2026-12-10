@@ -11,6 +11,7 @@ import { Logger, type TaggedLogger } from './log/Logger.js';
 import { loadIdentity, saveIdentity, type DeviceIdentity } from './config/DeviceIdentity.js';
 import { writeConfigFiles, type ModuleEntry } from './config/ConfigFiles.js';
 import { writeDiagnosticPack } from './diag/DiagnosticPack.js';
+import { LUA_BOOT_LOOP_WINDOW_SECONDS, LuaBootLoop } from './diag/LuaBootLoop.js';
 import { CommandServer } from './udp/CommandServer.js';
 import { KeyRing } from './udp/KeyRing.js';
 import { RemoteCallClient } from './udp/RemoteCallClient.js';
@@ -65,6 +66,8 @@ export class Server {
   private readonly _commandServer: CommandServer;
   private readonly _remoteCallClient: RemoteCallClient;
   private readonly _identity: DeviceIdentity;
+  private readonly _luaBootLoop: LuaBootLoop;
+  private _luaBootSettleTimer: NodeJS.Timeout | null = null;
 
   private _commandSocket: dgram.Socket | null = null;
   private _broadcastSocket: dgram.Socket | null = null;
@@ -85,6 +88,7 @@ export class Server {
       log: this._serverLog,
     });
     this._identity = identity;
+    this._luaBootLoop = new LuaBootLoop(this._stateStore, this._serverLog);
     // Lua runs MAIN.LUA from a:\ (firmware CLU_FS_ROOT "/a"), EMERGNCY.LUA after a failure.
     this._luaHost = new LuaHost({
       aDriveDirectory: this._aDriveDirectory,
@@ -159,7 +163,9 @@ export class Server {
     mkdirSync(this._aDriveDirectory, { recursive: true });
     this._writeConfigFiles(); // as the firmware at boot
     await this._remoteCallClient.start(); // before Lua: MAIN.LUA may call other CLUs at once
-    await this._luaHost.start();
+    await this._luaHost.start({ skipMainScript: this._luaBootLoop.begin() });
+    this._luaBootSettleTimer = setTimeout(() => this._luaBootLoop.settle(), LUA_BOOT_LOOP_WINDOW_SECONDS * 1000);
+    this._luaBootSettleTimer.unref();
     await this._bindSockets();
     this._setupWindow.arm();
     const port = this._options.port ?? COMMAND_PORT;
@@ -168,6 +174,10 @@ export class Server {
 
   /** Stop serving, then halt Lua (the close hooks flush STORAGE.DAT). */
   async close(): Promise<void> {
+    if (this._luaBootSettleTimer !== null) {
+      clearTimeout(this._luaBootSettleTimer);
+      this._luaBootLoop.settle(); // a clean shutdown ends a boot-loop streak
+    }
     this._commandServer.close();
     this._remoteCallClient.close();
     this._stopTftp();

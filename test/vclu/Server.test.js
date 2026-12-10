@@ -1,6 +1,5 @@
-// Characterisation tests (TODO.md 2.1): pin the UDP behaviour of today's `Server` end to end, before
-// the refactor moves the code. They describe what the Java-port vCLU does now, not what the
-// firmware does; where the two differ the comment says so, and section 3.1 changes the assertion.
+// `Server` end to end over real UDP sockets on 127.0.0.1 (TODO.md 2.1, 3.1). The command dispatch
+// itself is tested without sockets in udp/CommandServer.test.js.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -16,11 +15,6 @@ import {
   startTestServer, bindUdpSocket, LOCAL_ADDRESS, SERIAL_NUMBER, SERIAL_NUMBER_HEX, MAC_ADDRESS, PIN,
 } from './helpers/testServer.js';
 
-// The server binds the command socket to LOCAL_ADDRESS and the "broadcast" socket to 0.0.0.0 on
-// the same port. A datagram to another loopback address reaches only the wildcard socket, so it
-// is handled as a broadcast. Linux routes all of 127/8 to lo; other systems need an alias.
-const BROADCAST_STAND_IN_ADDRESS = '127.0.0.2';
-const LOOPBACK_ALIAS_SKIP = process.platform !== 'linux' && 'needs 127.0.0.2 on loopback (Linux only)';
 const NEGATIVE_ANSWER_WAIT_MS = 1000;
 const REPORT_SESSION_ID = 777;
 
@@ -38,7 +32,7 @@ repeat
 until 1 == 2
 `;
 
-describe('Server UDP end to end (characterisation)', { timeout: 120_000 }, () => {
+describe('Server UDP end to end', { timeout: 120_000 }, () => {
   let testServer;
   let serverPort;
   let projectKey;
@@ -122,8 +116,8 @@ describe('Server UDP end to end (characterisation)', { timeout: 120_000 }, () =>
     }
   });
 
-  it('answers discovery with serial, MAC and a temporary IV', { skip: LOOPBACK_ALIAS_SKIP }, async () => {
-    const discoveryClient = new Client(LOCAL_ADDRESS, BROADCAST_STAND_IN_ADDRESS, serverPort);
+  it('answers discovery with serial, MAC and a temporary IV', async () => {
+    const discoveryClient = new Client(LOCAL_ADDRESS, LOCAL_ADDRESS, serverPort);
     try {
       const devices = await discoveryClient.discover(projectKey, { [SERIAL_NUMBER]: PIN }, 2000, 1, 0);
       assert.equal(devices.length, 1);
@@ -142,7 +136,7 @@ describe('Server UDP end to end (characterisation)', { timeout: 120_000 }, () =>
     }
   });
 
-  it('discovery reply carries hash(random) under the temporary key; the temporary IV is stable', { skip: LOOPBACK_ALIAS_SKIP }, async () => {
+  it('discovery reply carries hash(random) under the temporary key; the temporary IV is stable', async () => {
     const randomChallenge = randomBytes(30);
     const discoveryRequest = DiscoverCLUsCommand.request(
       projectKey.encrypt(randomChallenge),
@@ -153,7 +147,7 @@ describe('Server UDP end to end (characterisation)', { timeout: 120_000 }, () =>
       requestKey: CipherKey.DEFAULT_BROADCAST,
       responseKey: CipherKey.DEFAULT_BROADCAST.withIV(projectKey.getIV()),
       payload: discoveryRequest.toBuffer(),
-      address: BROADCAST_STAND_IN_ADDRESS,
+      address: LOCAL_ADDRESS,
       port: serverPort,
     });
     const discoveryResponse = DiscoverCLUsCommand.responseFromBuffer(decryptedAnswer);
@@ -162,7 +156,7 @@ describe('Server UDP end to end (characterisation)', { timeout: 120_000 }, () =>
     assert.ok(discoveryResponse.encrypted.equals(temporaryKey.encrypt(discoveryHash(randomChallenge))));
   });
 
-  it('runs req:checkAlive() under the temporary key', { skip: LOOPBACK_ALIAS_SKIP }, async () => {
+  it('runs req:checkAlive() under the temporary key', async () => {
     const temporaryKeyClient = createCluClient(temporaryKey);
     try {
       assert.equal(await temporaryKeyClient.execute('checkAlive()'), SERIAL_NUMBER_HEX);
@@ -173,7 +167,7 @@ describe('Server UDP end to end (characterisation)', { timeout: 120_000 }, () =>
 
   // Regression: the temporary key used to be the project key with another IV and was tried first;
   // CBC then garbles block 1 only, the padding passed and the req: header was corrupted.
-  it('still runs req: under the project key after discovery', { skip: LOOPBACK_ALIAS_SKIP }, async () => {
+  it('still runs req: under the project key after discovery', async () => {
     const projectKeyClient = createCluClient(projectKey);
     try {
       assert.equal(await projectKeyClient.execute('checkAlive()'), SERIAL_NUMBER_HEX);
@@ -193,7 +187,6 @@ describe('Server UDP end to end (characterisation)', { timeout: 120_000 }, () =>
     }
 
     for (const [keyDescription, oldKey] of [['old project key', projectKey], ['temporary key', temporaryKey]]) {
-      if (oldKey == null) continue; // temporary key is unknown when discovery was skipped
       const decryptedAnswer = await requestRaw({
         requestKey: oldKey,
         responseKey: oldKey,
@@ -260,6 +253,75 @@ describe('Server virtual clock state (runtime/state/clock.json)', { timeout: 60_
         await delay(50);
       }
       assert.ok(Math.abs(offsetMilliseconds - 3600 * 1000) < 5000, `stored offset ${offsetMilliseconds}`);
+    } finally {
+      await testServer.close();
+    }
+  });
+});
+
+describe('Server commands with files and state', { timeout: 60_000 }, () => {
+  let testServer;
+
+  before(async () => {
+    testServer = await startTestServer({ 'MAIN.LUA': MAIN_LUA });
+  }, { timeout: 60_000 });
+
+  after(() => testServer?.close());
+
+  it('req_set_clu_ip confirms our address and stores the request in runtime/state/network.json', async () => {
+    const answer = await projectKeyRequest(`req_set_clu_ip:${SERIAL_NUMBER_HEX}:${LOCAL_ADDRESS}:127.0.0.254`);
+    assert.equal(answer, `resp_set_clu_ip:${SERIAL_NUMBER_HEX}:${LOCAL_ADDRESS}`);
+    const storedRequest = JSON.parse(readFileSync(join(testServer.stateDirectory, 'network.json'), 'utf8'));
+    assert.deepEqual(storedRequest, { ipAddress: LOCAL_ADDRESS, gatewayAddress: '127.0.0.254' });
+  });
+
+  it('req_diagnostic_refresh writes m:\\DIAGNOSTIC_PACK.JSON with our address', async () => {
+    const answer = await projectKeyRequest(`req_diagnostic_refresh:${LOCAL_ADDRESS}:0000beef`);
+    assert.equal(answer, 'resp_diagnostic_refresh:0000beef:OK');
+    const diagnosticPackPath = join(testServer.runtimeDirectory, 'root', 'm', 'DIAGNOSTIC_PACK.JSON');
+    const diagnosticPack = JSON.parse(readFileSync(diagnosticPackPath, 'utf8'));
+    assert.equal(diagnosticPack.sn, SERIAL_NUMBER);
+    assert.equal(diagnosticPack.ipAddress, LOCAL_ADDRESS);
+    assert.deepEqual(diagnosticPack.tfbusDiagnostic, []);
+  });
+
+  it('req_refresh_modules rewrites a:\\CONFIG.JSON (no bus) and answers resp_refresh_modules:<ip>', async () => {
+    const answer = await projectKeyRequest(`req_refresh_modules:${LOCAL_ADDRESS}`);
+    assert.equal(answer, `resp_refresh_modules:${LOCAL_ADDRESS}`);
+    const deviceConfig = JSON.parse(readFileSync(join(testServer.aDriveDirectory, 'CONFIG.JSON'), 'utf8'));
+    assert.equal(deviceConfig.sn, SERIAL_NUMBER);
+    assert.deepEqual(deviceConfig.tfbusDevices, []);
+  });
+
+  async function projectKeyRequest(text) {
+    const decryptedAnswer = await requestRaw({
+      requestKey: testServer.projectKey,
+      responseKey: testServer.projectKey,
+      payload: Buffer.from(text),
+      address: LOCAL_ADDRESS,
+      port: testServer.port,
+    });
+    return decryptedAnswer?.toString('utf8') ?? null;
+  }
+});
+
+describe('Server listening on one interface', { timeout: 60_000 }, () => {
+  // 127/8 on lo: its broadcast address 127.255.255.255 is local on Linux.
+  const LOOPBACK_BROADCAST_ADDRESS = '127.255.255.255';
+  const LINUX_ONLY = process.platform !== 'linux' && 'loopback broadcast address (Linux only)';
+
+  it('answers on the interface address and receives discovery on its broadcast address', { skip: LINUX_ONLY }, async () => {
+    const testServer = await startTestServer({ 'MAIN.LUA': MAIN_LUA }, { serverOptions: { listenAddress: LOCAL_ADDRESS } });
+    try {
+      assert.equal(await testServer.execute('1 + 1'), '2');
+      const discoveryClient = new Client(LOCAL_ADDRESS, LOOPBACK_BROADCAST_ADDRESS, testServer.port);
+      try {
+        const devices = await discoveryClient.discover(testServer.projectKey, { [SERIAL_NUMBER]: PIN }, 2000, 1, 0);
+        assert.equal(devices.length, 1);
+        assert.equal(devices[0].address, LOCAL_ADDRESS);
+      } finally {
+        discoveryClient.close();
+      }
     } finally {
       await testServer.close();
     }

@@ -241,8 +241,12 @@ Bez `--output` wynik trafia na stdout.
 Implementacja wirtualnego CLU. Port z Javy [psobiech/opengr8on](https://github.com/psobiech/opengr8on) — **port to wczesna wersja, w dużej mierze nieprzetestowana**.
 
 ```bash
-vclu [-i interfejs_lub_ip] [--runtime-dir runtime] [--log-level error|warning|info|debug]
+vclu [-i interfejs_lub_ip] [--bind-interface] [--runtime-dir runtime] [--log-level error|warning|info|debug]
 ```
+
+vCLU nasłuchuje na UDP/1234 na wszystkich interfejsach (jak firmware); `--bind-interface` ogranicza
+to do interfejsu z `-i` (jego adres i adres rozgłoszeniowy). W odpowiedziach podaje swój adres na
+interfejsie, przez który przyszło zapytanie.
 
 Katalog roboczy (`runtime/`) musi zawierać:
 ```
@@ -515,8 +519,12 @@ Without `--output` the result goes to stdout.
 Virtual CLU implementation. Port from Java [psobiech/opengr8on](https://github.com/psobiech/opengr8on) — **port is an early work in progress, largely untested**.
 
 ```bash
-vclu [-i interface_or_ip] [--runtime-dir runtime] [--log-level error|warning|info|debug]
+vclu [-i interface_or_ip] [--bind-interface] [--runtime-dir runtime] [--log-level error|warning|info|debug]
 ```
+
+The vCLU listens on UDP/1234 on every interface (as the firmware); `--bind-interface` limits it to
+the `-i` interface (its address and its broadcast address). Answers carry its address on the
+interface the request came through.
 
 Working directory (`runtime/`) layout:
 ```

@@ -27,7 +27,9 @@ const EXIT_FAILURE = 1;
 const EXIT_USAGE = 2;
 const USAGE = `Usage: vclu [options] [interface]
 
-  -i, --interface <name|ip>  network interface to serve on (default: the first local IPv4 one)
+  -i, --interface <name|ip>  the vCLU's own interface: MAC, default address (default: the first
+                             local IPv4 one)
+      --bind-interface       listen on that interface only (default: on every interface)
       --runtime-dir <dir>    keys, state and drives (default: ./runtime)
       --log-level <level>    error | warning | info | debug (default: info)
   -h, --help                 show this help
@@ -53,8 +55,8 @@ const server = new Server({
   rootDirectory,
   stateDirectory: join(runtimeDirectory, 'state'),
   localAddress: networkInterface.address,
-  serialNumber: deviceConfig.sn,
-  macAddress: deviceConfig.mac,
+  listenAddress: commandLine.bindInterface ? networkInterface.address : undefined,
+  deviceConfig,
   projectKey: keys.key,
   projectIV: keys.iv,
   deviceIV: keys.defaultIV,
@@ -82,6 +84,7 @@ function parseCommandLine() {
       allowPositionals: true,
       options: {
         interface: { type: 'string', short: 'i' },
+        'bind-interface': { type: 'boolean', default: false },
         'runtime-dir': { type: 'string', default: 'runtime' },
         'log-level': { type: 'string', default: 'info' },
         help: { type: 'boolean', short: 'h' },
@@ -103,6 +106,7 @@ function parseCommandLine() {
   }
   return {
     interfaceNameOrAddress: values.interface ?? positionals[0],
+    bindInterface: values['bind-interface'],
     runtimeDirectory: values['runtime-dir'],
     logLevel: LogLevel[values['log-level']],
   };

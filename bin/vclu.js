@@ -6,6 +6,7 @@
  *
  * Runtime layout (relative to CWD):
  *   runtime/keys.json          — cipher keys (auto-generated on first run)
+ *   runtime/state/             — runtime state (virtual clock offset, …)
  *   runtime/root/              — TFTP root, serves files to CLU clients
  *   runtime/root/a/CONFIG.JSON — device config (auto-generated on first run)
  *   runtime/root/a/config.txt  — device config in hex text format
@@ -56,6 +57,7 @@ console.info(`[vclu] Serial number: ${deviceConfig.sn.toString(16).padStart(8, '
 // ── Start server ──────────────────────────────────────────────────────────────
 const server = new Server({
   rootDirectory:    rootDirectory,
+  stateDirectory:   join(runtimeDirectory, 'state'),
   localAddress:     networkInterface.address,
   serialNumber:     deviceConfig.sn,
   macAddress:       deviceConfig.mac,

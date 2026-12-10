@@ -9,6 +9,7 @@ import type {
 } from './LuaBridgeMessages.js';
 import { CluState, LogLevel, UNWIND_REQUEST, UnwindRequest, WAKE_COUNTER, WAKE_WORD_COUNT } from './LuaBridgeMessages.js';
 import { DEFAULT_MEMORY_LIMIT_BYTES } from './lua-wasm/LuaVm.js';
+import { VirtualClock } from '../clock/VirtualClock.js';
 
 const WORKER_SCRIPT = new URL('./LuaRuntime.worker.js', import.meta.url);
 /**
@@ -27,10 +28,17 @@ export interface LuaHostOptions {
   serialNumber: number;
   firmwareVersion?: string;
   memoryLimitBytes?: number;
+  /**
+   * The main thread's copy of the virtual clock: its offset goes to the worker at start and
+   * follows SetDateTime in the VM (default: a new clock without offset).
+   */
+  clock?: VirtualClock;
   /** clientReport body to send to address:port (firmware cfg.report). */
   onReport(address: string, port: number, body: string): void;
   /** Lua and runtime log lines (default: console). */
   onLog?(level: LogLevelValue, tag: string, text: string): void;
+  /** SetDateTime in the VM moved the clock (already applied to `clock`): persist the offset. */
+  onClockSet?(offsetMilliseconds: number): void;
 }
 
 export class LuaCallTimeoutError extends Error {}
@@ -54,8 +62,11 @@ export class LuaHost {
   private readonly _queuedCalls = new Map<number, PendingCall>();
   private readonly _waitingCalls: PendingCall[] = [];
   private _halting = false;
+  readonly clock: VirtualClock;
 
-  constructor(private readonly _options: LuaHostOptions) {}
+  constructor(private readonly _options: LuaHostOptions) {
+    this.clock = _options.clock ?? new VirtualClock();
+  }
 
   get cluState(): CluStateValue {
     return this._cluState;
@@ -71,6 +82,7 @@ export class LuaHost {
         serialNumber: this._options.serialNumber,
         firmwareVersion: this._options.firmwareVersion ?? DEFAULT_FIRMWARE_VERSION,
         memoryLimitBytes: this._options.memoryLimitBytes ?? DEFAULT_MEMORY_LIMIT_BYTES,
+        clockOffsetMilliseconds: this.clock.offsetMilliseconds,
       },
       wakeWords: this._wakeWords.buffer as SharedArrayBuffer,
       commandPort: channel.port2,
@@ -161,6 +173,10 @@ export class LuaHost {
         break;
       case 'state':
         this._cluState = message.cluState;
+        break;
+      case 'clockSet':
+        this.clock.offsetMilliseconds = message.offsetMilliseconds;
+        this._options.onClockSet?.(message.offsetMilliseconds);
         break;
       case 'restartRequested':
         // Firmware: the CLU reboots. Until the services restart with it, a reload stands in.

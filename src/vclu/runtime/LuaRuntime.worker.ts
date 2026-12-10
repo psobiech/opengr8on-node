@@ -16,6 +16,7 @@ import type {
   CluStateValue, HostToRuntimeMessage, LogLevelValue, LuaRuntimeSettings, LuaRuntimeWorkerData, RuntimeToHostMessage,
 } from './LuaBridgeMessages.js';
 import { CluState, LogLevel, UNWIND_REQUEST, UnwindRequest, WAKE_COUNTER } from './LuaBridgeMessages.js';
+import { VirtualClock } from '../clock/VirtualClock.js';
 
 /** Firmware Lua copied by `npm run build:vclu` (scripts/copy-vclu-lua.mjs). */
 const FIRMWARE_LUA_DIRECTORY = new URL('../lua/', import.meta.url);
@@ -32,8 +33,8 @@ const BOOT_LOOP_RESTARTS = 2;
 class LuaRuntime implements CluRuntime {
   emergency = false;
   private _cluState: CluStateValue = CluState.starting;
-  private _bootMilliseconds = performance.now();
-  private _wallClockOffsetSeconds = 0;
+  private readonly _clock: VirtualClock;
+  private _bootMilliseconds: number;
   /** VM lifetimes in a row that ended early in os.exit() or a trap (firmware s_lua_boot_crashes). */
   private _earlyRestartCount = 0;
 
@@ -42,12 +43,15 @@ class LuaRuntime implements CluRuntime {
     private readonly _wakeWords: Int32Array,
     private readonly _commandPort: MessagePort,
     private readonly _firmwareLua: { prelude: Buffer; objects: Buffer },
-  ) {}
+  ) {
+    this._clock = new VirtualClock(settings.clockOffsetMilliseconds);
+    this._bootMilliseconds = this._clock.monotonicMilliseconds();
+  }
 
   /** Firmware lua_task: VM lifetimes back to back until a halt request. */
   async run(): Promise<void> {
     for (;;) {
-      this._bootMilliseconds = performance.now(); // Uptime restarts, as after a reboot
+      this._bootMilliseconds = this._clock.monotonicMilliseconds(); // Uptime restarts, as after a reboot
       const request = await this._runLifetime();
       if (request === UnwindRequest.halt) return;
     }
@@ -63,15 +67,20 @@ class LuaRuntime implements CluRuntime {
   }
 
   uptimeSeconds(): number {
-    return Math.floor((performance.now() - this._bootMilliseconds) / 1000);
+    return Math.floor((this._clock.monotonicMilliseconds() - this._bootMilliseconds) / 1000);
+  }
+
+  monotonicMilliseconds(): number {
+    return this._clock.monotonicMilliseconds();
   }
 
   wallSeconds(): number {
-    return Date.now() / 1000 + this._wallClockOffsetSeconds;
+    return this._clock.wallSeconds();
   }
 
   setWallSeconds(epochSeconds: number): void {
-    this._wallClockOffsetSeconds = epochSeconds - Date.now() / 1000;
+    this._clock.setWallSeconds(epochSeconds);
+    this.post({ type: 'clockSet', offsetMilliseconds: this._clock.offsetMilliseconds });
   }
 
   post(message: RuntimeToHostMessage): void {
@@ -159,7 +168,7 @@ class LuaRuntime implements CluRuntime {
       vm = await LuaVm.create({
         memoryLimitBytes: this.settings.memoryLimitBytes,
         host: {
-          monotonicMilliseconds: () => performance.now(),
+          monotonicMilliseconds: () => this.monotonicMilliseconds(),
           wallSeconds: () => this.wallSeconds(),
           isUnwindRequested: () => this.isUnwindRequested(),
         },

@@ -36,6 +36,8 @@ export interface LuaRuntimeSettings {
   firmwareVersion: string;
   /** Lua heap limit (firmware CLU_LUA_MEM_LIMIT_KB). */
   memoryLimitBytes: number;
+  /** VirtualClock offset at start (persisted SetDateTime). */
+  clockOffsetMilliseconds: number;
 }
 
 export interface LuaRuntimeWorkerData {
@@ -60,5 +62,7 @@ export type RuntimeToHostMessage =
   /** tag "lua_script": __clu.log (print, logInfo, …); tag "lua": the runtime itself. */
   | { type: 'log'; level: LogLevelValue; tag: string; text: string }
   | { type: 'state'; cluState: CluStateValue }
+  /** SetDateTime moved the virtual clock (firmware: settimeofday + RTC write-back). */
+  | { type: 'clockSet'; offsetMilliseconds: number }
   /** The VM ended without a reload: os.exit() or a wasm trap (firmware: the CLU reboots). */
   | { type: 'restartRequested'; reason: string };

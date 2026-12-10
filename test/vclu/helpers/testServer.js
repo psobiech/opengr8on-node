@@ -17,9 +17,10 @@ export const PIN = Buffer.from('A1B2C3D4', 'ascii');
 
 /**
  * @param {Record<string, string | Buffer>} aDriveFiles file name on a:\ → content
+ * @param {{ stateFiles?: Record<string, unknown> }} [options] runtime/state/<name>.json → value
  * @returns test server handle; `projectKey` is mutable so a test can follow a re-key
  */
-export async function startTestServer(aDriveFiles) {
+export async function startTestServer(aDriveFiles, { stateFiles = {} } = {}) {
   const runtimeDirectory = mkdtempSync(join(tmpdir(), 'vclu-server-'));
   const rootDirectory = join(runtimeDirectory, 'root');
   const aDriveDirectory = join(rootDirectory, 'a');
@@ -27,11 +28,17 @@ export async function startTestServer(aDriveFiles) {
   for (const [fileName, content] of Object.entries(aDriveFiles)) {
     writeFileSync(join(aDriveDirectory, fileName), content);
   }
+  const stateDirectory = join(runtimeDirectory, 'state');
+  mkdirSync(stateDirectory);
+  for (const [stateName, value] of Object.entries(stateFiles)) {
+    writeFileSync(join(stateDirectory, `${stateName}.json`), JSON.stringify(value));
+  }
 
   const projectKey = CipherKey.random();
   const port = await findFreeUdpPort();
   const server = new Server({
     rootDirectory,
+    stateDirectory,
     localAddress: LOCAL_ADDRESS,
     port,
     serialNumber: SERIAL_NUMBER,
@@ -46,6 +53,7 @@ export async function startTestServer(aDriveFiles) {
     projectKey,
     runtimeDirectory,
     aDriveDirectory,
+    stateDirectory,
     createCluClient(cipherKey = testServer.projectKey) {
       const device = new CLUDevice({ serialNumber: SERIAL_NUMBER, address: LOCAL_ADDRESS, port });
       return new CLUClient(LOCAL_ADDRESS, device, cipherKey);

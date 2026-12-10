@@ -45,6 +45,8 @@ export interface CluRuntime {
   cluState: CluStateValue;
   /** Seconds since this VM lifetime started (firmware s_boot_us: reset by a reload). */
   uptimeSeconds(): number;
+  /** Monotonic milliseconds (__clu.millis, the VM's time limits). */
+  monotonicMilliseconds(): number;
   /** Virtual wall clock, seconds since the epoch (os.time). */
   wallSeconds(): number;
   setWallSeconds(epochSeconds: number): void;
@@ -120,7 +122,7 @@ export function installCluBinding(vm: LuaVm, runtime: CluRuntime, rootPath: stri
       body: requireString(body, 3, 'report'),
     });
   });
-  vm.registerFunction('millis', () => [Math.floor(performance.now())]);
+  vm.registerFunction('millis', () => [Math.floor(runtime.monotonicMilliseconds())]);
   vm.registerFunction('remote', (address, script) => {
     parseRemoteAddress(address);
     // No UDP transport for remote CLU calls yet (TODO.md 3.1 RemoteCallClient): as the firmware

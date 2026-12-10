@@ -4,6 +4,8 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Client } from '../../dist/Client.js';
 import { CipherKey } from '../../dist/CipherKey.js';
 import { DiscoverCLUsCommand, hash as discoveryHash } from '../../dist/commands/DiscoverCLUsCommand.js';
@@ -234,6 +236,34 @@ describe('Server UDP end to end (characterisation)', { timeout: 120_000 }, () =>
   function createCluClient(cipherKey) {
     return testServer.createCluClient(cipherKey);
   }
+});
+
+describe('Server virtual clock state (runtime/state/clock.json)', { timeout: 60_000 }, () => {
+  const DAY_MILLISECONDS = 24 * 3600 * 1000;
+
+  it('starts from the stored offset and stores the offset SetDateTime sets', async () => {
+    const testServer = await startTestServer({ 'MAIN.LUA': MAIN_LUA }, {
+      stateFiles: { clock: { offsetMilliseconds: -DAY_MILLISECONDS } },
+    });
+    try {
+      const storedSeconds = Number(await testServer.execute('os.time()'));
+      assert.ok(Math.abs(storedSeconds - (Date.now() - DAY_MILLISECONDS) / 1000) < 5, `os.time() = ${storedSeconds}`);
+
+      const targetSeconds = Math.floor(Date.now() / 1000) + 3600;
+      await testServer.execute(`CLU:execute(2, ${targetSeconds})`);
+      const clockFile = join(testServer.stateDirectory, 'clock.json');
+      const deadline = Date.now() + 5000;
+      let offsetMilliseconds;
+      while (Date.now() < deadline) {
+        offsetMilliseconds = JSON.parse(readFileSync(clockFile, 'utf8')).offsetMilliseconds;
+        if (offsetMilliseconds > 0) break;
+        await delay(50);
+      }
+      assert.ok(Math.abs(offsetMilliseconds - 3600 * 1000) < 5000, `stored offset ${offsetMilliseconds}`);
+    } finally {
+      await testServer.close();
+    }
+  });
 });
 
 /**

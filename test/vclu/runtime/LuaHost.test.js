@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LuaHost, LuaCallTimeoutError } from '../../../dist/vclu/runtime/LuaHost.js';
+import { VirtualClock } from '../../../dist/vclu/clock/VirtualClock.js';
 
 const SERIAL_NUMBER = 0x0abc1234;
 const CALL_TIMEOUT_MS = 3000;
@@ -69,6 +70,44 @@ describe('LuaHost / LuaRuntime.worker', { timeout: 60_000 }, () => {
       await waitFor(() => testHost.reports.length > 0, 'clientReport');
       assert.deepEqual(testHost.reports[0].slice(0, 2), ['127.0.0.1', 5555]);
       assert.match(testHost.reports[0][2], /^clientReport:9:\{\d+\}$/);
+    });
+  });
+
+  describe('SetDateTime (virtual clock)', () => {
+    const DAY_MILLISECONDS = 24 * 3600 * 1000;
+
+    it('starts from the clock offset main passes in', async () => {
+      const testHost = await startTestHost({}, { clock: new VirtualClock(-DAY_MILLISECONDS) });
+      try {
+        const luaSeconds = Number(await testHost.call('os.time()'));
+        assert.ok(Math.abs(luaSeconds - (Date.now() - DAY_MILLISECONDS) / 1000) < 5, `os.time() = ${luaSeconds}`);
+      } finally {
+        await testHost.close();
+      }
+    });
+
+    it('moves os.time(), not the host clock; main gets the offset; OnTimeChange fires', async () => {
+      const testHost = await startTestHost({
+        'MAIN.LUA': `
+          timeChanges = 0
+          CLU = OBJECT:new(0, 0x7F000001, "CLU")
+          CLU:add_event(13, function() timeChanges = timeChanges + 1 end)
+          ${MAIN_LOOP}`,
+      });
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 1100)); // prelude time_check: once a second
+        const targetSeconds = Math.floor(Date.now() / 1000) + 7 * 24 * 3600;
+        await testHost.call(`CLU:execute(2, ${targetSeconds})`);
+        const luaSeconds = Number(await testHost.call('os.time()'));
+        assert.ok(luaSeconds - targetSeconds >= 0 && luaSeconds - targetSeconds < 5, `os.time() = ${luaSeconds}`);
+        assert.ok(Math.abs(Date.now() / 1000 - targetSeconds) > 6 * 24 * 3600, 'host clock moved');
+        await waitFor(() => testHost.clockSets.length === 1, 'onClockSet');
+        assert.equal(testHost.host.clock.offsetMilliseconds, testHost.clockSets[0]);
+        assert.ok(Math.abs(testHost.host.clock.wallSeconds() - targetSeconds) < 5);
+        await waitFor(async () => (await testHost.call('timeChanges')) === '1', 'OnTimeChange');
+      } finally {
+        await testHost.close();
+      }
     });
   });
 
@@ -136,18 +175,21 @@ describe('LuaHost / LuaRuntime.worker', { timeout: 60_000 }, () => {
   });
 });
 
-async function startTestHost(aDriveFiles) {
+async function startTestHost(aDriveFiles, hostOptions = {}) {
   const aDriveDirectory = mkdtempSync(join(tmpdir(), 'luahost-a-'));
   for (const [fileName, content] of Object.entries(aDriveFiles)) {
     writeFileSync(join(aDriveDirectory, fileName), content);
   }
   const reports = [];
   const logLines = [];
+  const clockSets = [];
   const host = new LuaHost({
     aDriveDirectory,
     serialNumber: SERIAL_NUMBER,
     onReport: (address, port, body) => reports.push([address, port, body]),
     onLog: (level, tag, text) => logLines.push({ level, tag, text }),
+    onClockSet: (offsetMilliseconds) => clockSets.push(offsetMilliseconds),
+    ...hostOptions,
   });
   try {
     await host.start();
@@ -160,6 +202,7 @@ async function startTestHost(aDriveFiles) {
     aDriveDirectory,
     reports,
     logLines,
+    clockSets,
     call: (expression) => host.call(expression, '127.0.0.1', CALL_TIMEOUT_MS),
     async close() {
       await host.halt();

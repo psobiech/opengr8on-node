@@ -4,6 +4,8 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TFTPServer } from './TFTPServer.js';
 import { LuaHost } from './runtime/LuaHost.js';
+import { VirtualClock } from './clock/VirtualClock.js';
+import { StateStore } from './config/StateStore.js';
 
 import { CipherKey } from '../CipherKey.js';
 import { DiscoverCLUsCommand, hash as discoverHash } from '../commands/DiscoverCLUsCommand.js';
@@ -22,9 +24,13 @@ const LUA_CALL_TIMEOUT_MS = 3000;
 /** Firmware udp_server_send_report: clientReport pushes carry no address and session. */
 const REPORT_ADDRESS = '0.0.0.0';
 const REPORT_SESSION_ID = 0;
+/** runtime/state/clock.json: the virtual clock offset (SetDateTime survives a restart, as the RTC). */
+const CLOCK_STATE_NAME = 'clock';
 
 export interface ServerOptions {
   rootDirectory: string;
+  /** runtime/state: what NVS / the RTC keep on the ESP32 (StateStore). */
+  stateDirectory: string;
   localAddress: string;
   port?: number;
   serialNumber: number;
@@ -58,11 +64,14 @@ export class Server {
     this._unicastKeys = [this._projectCipherKey];
     this._broadcastKeys = [CipherKey.DEFAULT_BROADCAST, this._projectCipherKey];
 
+    const stateStore = new StateStore(opts.stateDirectory);
     // Lua runs MAIN.LUA from a:\ (firmware CLU_FS_ROOT "/a"), EMERGNCY.LUA after a failure.
     this._luaHost = new LuaHost({
       aDriveDirectory: resolve(opts.rootDirectory, 'a'),
       serialNumber: opts.serialNumber,
+      clock: new VirtualClock(readClockOffset(stateStore)),
       onReport: (address, port, body) => this._sendReport(address, port, body),
+      onClockSet: (offsetMilliseconds) => writeClockOffset(stateStore, offsetMilliseconds),
     });
   }
 
@@ -386,6 +395,22 @@ export class Server {
     this._commandSocket?.close();
     this._responseSocket?.close();
     await this._luaHost.halt();
+  }
+}
+
+function readClockOffset(stateStore: StateStore): number {
+  const clockState = stateStore.read(CLOCK_STATE_NAME, (error) => {
+    console.error(`[Server] ${CLOCK_STATE_NAME} state unreadable, clock offset 0: ${error.message}`);
+  }) as { offsetMilliseconds?: unknown } | undefined;
+  const offsetMilliseconds = clockState?.offsetMilliseconds;
+  return typeof offsetMilliseconds === 'number' && Number.isFinite(offsetMilliseconds) ? offsetMilliseconds : 0;
+}
+
+function writeClockOffset(stateStore: StateStore, offsetMilliseconds: number): void {
+  try {
+    stateStore.write(CLOCK_STATE_NAME, { offsetMilliseconds });
+  } catch (error) {
+    console.error(`[Server] cannot store the clock offset: ${String(error)}`);
   }
 }
 

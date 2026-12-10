@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import * as module from 'node:module';
 import * as client from '../dist/client-entry.js';
 
-const HEAVY = /^(serialport|@serialport\/|wasmoon|mqtt|@modelcontextprotocol\/)/;
+const HEAVY = /^(serialport|@serialport\/|mqtt|@modelcontextprotocol\/)/;
 
 describe('client entry (opengr8on-node/client)', () => {
   it('exports the client API', () => {

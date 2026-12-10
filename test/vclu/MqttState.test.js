@@ -1,3 +1,6 @@
+// Tests named '[drop D4] …' pin Java-vCLU behaviour that decision D4 (TODO.md) drops: CLU
+// features 20..25 / methods 20, 21, 30 / event 20 (MQTT), MqttTopic (class 999) and the HA
+// discovery of RemoteCLU. They are deleted together with that code.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -8,7 +11,7 @@ import {
   MQTT_PRESS_EVENT,
 } from '../../dist/vclu/MqttState.js';
 
-describe('mqttStateFrom', () => {
+describe('[drop D4] mqttStateFrom', () => {
   it('true → ON', () => assert.equal(mqttStateFrom(true), 'ON'));
   it('false → OFF', () => assert.equal(mqttStateFrom(false), 'OFF'));
   it('non-zero number → ON', () => assert.equal(mqttStateFrom(1), 'ON'));
@@ -17,7 +20,7 @@ describe('mqttStateFrom', () => {
   it('100 → ON', () => assert.equal(mqttStateFrom(100), 'ON'));
 });
 
-describe('mqttBrightnessState', () => {
+describe('[drop D4] mqttBrightnessState', () => {
   it('brightness > 0 → ON', () => {
     const state = mqttBrightnessState(50);
     assert.equal(state.state, 'ON');
@@ -38,7 +41,7 @@ describe('mqttBrightnessState', () => {
   });
 });
 
-describe('mqttRgbwState', () => {
+describe('[drop D4] mqttRgbwState', () => {
   it('all zeros → OFF', () => {
     const state = mqttRgbwState(0, 0, 0, 0);
     assert.equal(state.state, 'OFF');
@@ -68,7 +71,7 @@ describe('mqttRgbwState', () => {
   });
 });
 
-describe('parseShutterState', () => {
+describe('[drop D4] parseShutterState', () => {
   const valid = ['OPEN', 'OPENING', 'CLOSE', 'CLOSING', 'STOP'];
   for (const state of valid) {
     it(`${state} → ${state}`, () => assert.equal(parseShutterState(state), state));
@@ -79,7 +82,7 @@ describe('parseShutterState', () => {
   it('empty string → null', () => assert.equal(parseShutterState(''), null));
 });
 
-describe('MQTT_PRESS_EVENT', () => {
+describe('[drop D4] MQTT_PRESS_EVENT', () => {
   it('event_type is "press"', () => {
     assert.equal(MQTT_PRESS_EVENT.event_type, 'press');
   });

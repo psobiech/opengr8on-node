@@ -1,3 +1,6 @@
+// Tests named '[drop D4] …' pin Java-vCLU behaviour that decision D4 (TODO.md) drops: CLU
+// features 20..25 / methods 20, 21, 30 / event 20 (MQTT), MqttTopic (class 999) and the HA
+// discovery of RemoteCLU. They are deleted together with that code.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
@@ -94,7 +97,7 @@ describe('VirtualSystem', () => {
       virtualSystem.close();
     });
 
-    it('MqttTopic.INDEX creates an MqttTopic', () => {
+    it('[drop D4] MqttTopic.INDEX creates an MqttTopic', () => {
       const virtualSystem = makeVS();
       virtualSystem.newObject(MqttTopic.INDEX, 'MyMqtt', null);
       assert.ok(virtualSystem.getObject('MyMqtt') instanceof MqttTopic);
@@ -133,7 +136,7 @@ describe('VirtualSystem', () => {
       virtualSystem.close();
     });
 
-    it('MqttTopic.INDEX creates MqttTopic via newGate', () => {
+    it('[drop D4] MqttTopic.INDEX creates MqttTopic via newGate', () => {
       const virtualSystem = makeVS();
       virtualSystem.newGate(MqttTopic.INDEX, 'MqttGate');
       assert.ok(virtualSystem.getObject('MqttGate') instanceof MqttTopic);
@@ -186,7 +189,7 @@ describe('VirtualSystem', () => {
     it('returns {nil} for null feature value', () => {
       const virtualSystem = makeVS();
       const clu = virtualSystem.getVirtualClu();
-      const subs = [{ object: clu, index: CLU_FEATURES.MQTT_MESSAGE }]; // null
+      const subs = [{ object: clu, index: 99 }]; // feature without a value → null
       const result = virtualSystem.fetchValues(subs);
       assert.equal(result, '{nil}');
       virtualSystem.close();

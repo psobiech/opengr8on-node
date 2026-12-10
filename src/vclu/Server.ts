@@ -2,10 +2,8 @@ import dgram from 'node:dgram';
 import { randomBytes as nodeRandomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { VirtualSystem } from './VirtualSystem.js';
-import { LuaThread } from './LuaThread.js';
-import { CLU_STATE } from './VirtualCLU.js';
 import { TFTPServer } from './TFTPServer.js';
+import { LuaHost } from './runtime/LuaHost.js';
 import { ProjectRegistry } from './ProjectRegistry.js';
 
 import { CipherKey } from '../CipherKey.js';
@@ -20,7 +18,11 @@ import { GenerateMeasurementsCommand, RESPONSE_OK } from '../commands/GenerateMe
 import { ErrorCommand } from '../commands/ErrorCommand.js';
 import { COMMAND_PORT } from '../constants.js';
 
-const CLIENT_REGISTER_PREFIX = 'SYSTEM:clientRegister(';
+/** Firmware udp_server.c LUA_CALL_TIMEOUT_MS: how long a req: call may wait for the Lua VM. */
+const LUA_CALL_TIMEOUT_MS = 3000;
+/** Firmware udp_server_send_report: clientReport pushes carry no address and session. */
+const REPORT_ADDRESS = '0.0.0.0';
+const REPORT_SESSION_ID = 0;
 
 export interface ServerOptions {
   rootDirectory: string;
@@ -31,20 +33,16 @@ export interface ServerOptions {
   projectKey: Buffer;
   projectIV: Buffer;
   deviceIV?: Buffer;
-  pin?: Buffer;
+  /** Device PIN (8 ASCII characters); the temporary key after discovery is derived from it. */
+  pin: Buffer;
   privateKey?: Buffer;
-  /** Path to MAIN.LUA. If provided, Lua execution is enabled via wasmoon. */
-  mainLuaPath?: string;
-  /** Override CLU name in VirtualSystem. */
-  cluName?: string;
-  httpListenerPort?: number;
   /** Path to project.omp or system.xml for ProjectRegistry. */
   projectOmpPath?: string;
 }
 
 export class Server {
   private readonly _opts: ServerOptions;
-  private readonly _vs: VirtualSystem;
+  private readonly _luaHost: LuaHost;
   private _projectCipherKey: InstanceType<typeof CipherKey>;
   private _temporaryIV: Buffer | null = null;
   private _unicastKeys: InstanceType<typeof CipherKey>[];
@@ -56,7 +54,6 @@ export class Server {
   private _tftpServer: TFTPServer | null = null;
   private _registry: ProjectRegistry = ProjectRegistry.empty();
 
-  private _luaThread: LuaThread | null = null;
   private _closed = false;
 
   constructor(opts: ServerOptions) {
@@ -65,26 +62,23 @@ export class Server {
     this._unicastKeys = [this._projectCipherKey];
     this._broadcastKeys = [CipherKey.DEFAULT_BROADCAST, this._projectCipherKey];
 
-    this._vs = new VirtualSystem({
-      rootDirectory: opts.rootDirectory,
-      localAddress: opts.localAddress,
-      port: opts.port ?? COMMAND_PORT,
-      cluName: opts.cluName,
-      httpListenerPort: opts.httpListenerPort,
-      cipherKeyProvider: () => this._projectCipherKey,
+    // Lua runs MAIN.LUA from a:\ (firmware CLU_FS_ROOT "/a"), EMERGNCY.LUA after a failure.
+    this._luaHost = new LuaHost({
+      aDriveDirectory: resolve(opts.rootDirectory, 'a'),
+      serialNumber: opts.serialNumber,
+      onReport: (address, port, body) => this._sendReport(address, port, body),
     });
-
   }
 
-  get virtualSystem(): VirtualSystem {
-    return this._vs;
+  get luaHost(): LuaHost {
+    return this._luaHost;
   }
 
   async start(): Promise<void> {
     if (this._opts.projectOmpPath) {
       this._registry = await ProjectRegistry.loadFromOmp(this._opts.projectOmpPath);
     }
-    await this._startClu();
+    await this._luaHost.start();
     await this._bindSockets();
     console.info(
       `[Server] VCLU listening on ${this._opts.localAddress}:${this._opts.port ?? COMMAND_PORT}`,
@@ -92,66 +86,6 @@ export class Server {
   }
 
   get registry(): ProjectRegistry { return this._registry; }
-
-  private async _startClu(): Promise<void> {
-    // Close previous LuaThread if restarting
-    if (this._luaThread != null) {
-      this._luaThread.close();
-      this._luaThread = null;
-    }
-
-    const runtimeDir = resolve(this._opts.rootDirectory, '..');
-    const zipPath = resolve(runtimeDir, 'device-interfaces.zip');
-    const dirPath = resolve(runtimeDir, 'device-interfaces');
-    const interfaceRegistryPath = existsSync(zipPath) ? zipPath
-      : existsSync(dirPath) ? dirPath
-      : undefined;
-
-    const vsOptions = {
-      rootDirectory:         this._opts.rootDirectory,
-      localAddress:          this._opts.localAddress,
-      port:                  this._opts.port,
-      cluName:               this._opts.cluName,
-      httpListenerPort:      this._opts.httpListenerPort,
-      interfaceRegistryPath,
-      projectOmpPath:        this._opts.projectOmpPath,
-    };
-    const aDriveDirectory = resolve(this._opts.rootDirectory, 'a');
-
-    if (this._opts.mainLuaPath != null && existsSync(this._opts.mainLuaPath)) {
-      const thread = new LuaThread();
-      thread.onClientReport((addr, port, sessionId, response) => {
-        void this._sendLuaResponse(addr, port, sessionId, response);
-      });
-      try {
-        await thread.start(this._opts.mainLuaPath, false, vsOptions, aDriveDirectory);
-        this._luaThread = thread;
-        await this._validateCheckAlive();
-      } catch (error) {
-        console.error('[Server] Failed to start Lua thread, entering emergency mode:', error);
-        thread.close();
-        this._luaThread = null;
-
-        const emergencyPath = resolve(aDriveDirectory, 'EMERGNCY.LUA');
-        const emergencyThread = new LuaThread();
-        emergencyThread.onClientReport((addr, port, sessionId, response) => {
-          void this._sendLuaResponse(addr, port, sessionId, response);
-        });
-        try {
-          await emergencyThread.start(emergencyPath, true, vsOptions, aDriveDirectory);
-          this._luaThread = emergencyThread;
-          console.warn('[Server] Emergency mode active — CLU state may not be OK');
-        } catch (fallbackError) {
-          console.error('[Server] Emergency Lua thread also failed:', fallbackError);
-          this._vs.setup();
-          this._vs.getVirtualClu().setState(CLU_STATE.EMERGENCY);
-          this._vs.startLoop();
-        }
-      }
-    } else {
-      throw new Error('[Server] MAIN.LUA not found — cannot start VCLU without a Lua script');
-    }
-  }
 
   private async _bindSockets(): Promise<void> {
     this._broadcastSocket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
@@ -182,8 +116,11 @@ export class Server {
     const keys = isBroadcast ? this._broadcastKeys : this._unicastKeys;
 
     for (const key of keys) {
+      // A wrong key can still pass the padding check (~1/256, and always when only the IV
+      // differs: CBC then garbles block 1 only), so a key counts only if it yields a request
+      // (firmware udp_server.c request_frame).
       const decrypted: Buffer | null = key.decrypt(encrypted);
-      if (decrypted == null) continue;
+      if (decrypted == null || !isRequestFrame(decrypted)) continue;
 
       void this._dispatch(decrypted, fromAddress, fromPort, isBroadcast, key);
       return;
@@ -236,7 +173,7 @@ export class Server {
         if (cmd) {
           const resp = this._onReset();
           if (resp) this._sendEncrypted(resp.key, resp.cmd.toBuffer(), fromAddr, fromPort);
-          void this._startClu();
+          this._luaHost.reload();
           return;
         }
       }
@@ -264,19 +201,6 @@ export class Server {
         }
         if (GenerateMeasurementsCommand.requestMatches(buf)) {
           const cmd = GenerateMeasurementsCommand.requestFromBuffer(buf);
-          if (cmd) {
-            await this._startTftp();
-            const resp = GenerateMeasurementsCommand.response(
-              this._opts.localAddress,
-              cmd.sessionId,
-              RESPONSE_OK,
-            );
-            this._sendEncrypted(this._projectCipherKey, resp.toBuffer(), fromAddr, fromPort);
-            return;
-          }
-        }
-        if (GenerateMeasurementsCommand.responseMatches(buf)) {
-          const cmd = GenerateMeasurementsCommand.responseFromBuffer(buf);
           if (cmd) {
             await this._startTftp();
             const resp = GenerateMeasurementsCommand.response(
@@ -318,7 +242,9 @@ export class Server {
     if (this._temporaryIV == null) {
       this._temporaryIV = nodeRandomBytes(16);
     }
-    const tempKey = this._projectCipherKey.withIV(this._temporaryIV);
+    // Firmware on_discovery: the temporary key is the device key default_key(PIN) with a fresh
+    // IV. OM checks the discovery hash against it ("known CLU") and may re-key under it.
+    const tempKey = CipherKey.getInitialCipherKey(this._temporaryIV, this._opts.pin);
     this._unicastKeys = [tempKey, this._projectCipherKey];
     this._broadcastKeys = [CipherKey.DEFAULT_BROADCAST, tempKey, this._projectCipherKey];
     this._persistKeys();
@@ -367,54 +293,30 @@ export class Server {
     fromPort: number,
     usedKey: InstanceType<typeof CipherKey>,
   ): Promise<void> {
-    let script = cmd.script;
+    const script = cmd.script;
+    const isCheckAlive = script.toLowerCase() === 'checkalive()';
 
     // Only allow checkAlive() for non-project keys
     if (usedKey !== this._projectCipherKey && usedKey !== this._unicastKeys[0]) {
-      if (script.toLowerCase() !== 'checkalive()') {
+      if (!isCheckAlive) {
         this._sendEncrypted(usedKey, ErrorCommand.response().toBuffer(), fromAddr, fromPort);
         return;
       }
     }
 
-    // Inject real source address for clientRegister
-    if (script.startsWith(CLIENT_REGISTER_PREFIX)) {
-      script = `${CLIENT_REGISTER_PREFIX}"${fromAddr}", ${script.slice(CLIENT_REGISTER_PREFIX.length)}`;
-    }
-
-    const result = await this._luaCall(script);
-    const returnStr = result == null ? 'nil' : String(result);
+    // Firmware on_lua: no answer from the Lua VM in time -> "false" for checkAlive() (runtime busy /
+    // not ready), "nil" for anything else.
+    const returnStr = await this._luaHost.call(script, fromAddr, LUA_CALL_TIMEOUT_MS)
+      .catch(() => (isCheckAlive ? 'false' : 'nil'));
 
     const response = LuaScriptCommand.response(this._opts.localAddress, cmd.sessionId, returnStr);
     this._sendEncrypted(usedKey, response.toBuffer(), fromAddr, fromPort);
   }
 
-  private async _luaCall(script: string): Promise<unknown> {
-    if (this._luaThread != null) {
-      return this._luaThread.luaCall(script);
-    }
-    // Fallback: handle basic built-in scripts without Lua
-    if (script.toLowerCase() === 'checkalive()') {
-      return this._opts.serialNumber.toString(16).padStart(8, '0');
-    }
-    return null;
-  }
-
-  private async _validateCheckAlive(): Promise<void> {
-    const result = await this._luaCall('checkAlive()');
-    if (typeof result !== 'string') {
-      throw new Error(`VCLU health check failed: checkAlive() returned ${JSON.stringify(result)}`);
-    }
-  }
-
-  private async _sendLuaResponse(
-    addr: string,
-    port: number,
-    sessionId: number,
-    response: string,
-  ): Promise<void> {
-    const cmd = LuaScriptCommand.response(this._opts.localAddress, sessionId, response);
-    this._sendEncrypted(this._projectCipherKey, cmd.toBuffer(), addr, port);
+  /** Firmware udp_server_send_report: `resp:0.0.0.0:00000000:<body>` under the project key. */
+  private _sendReport(address: string, port: number, body: string): void {
+    const cmd = LuaScriptCommand.response(REPORT_ADDRESS, REPORT_SESSION_ID, body);
+    this._sendEncrypted(this._projectCipherKey, cmd.toBuffer(), address, port);
   }
 
   private _sendEncrypted(
@@ -440,7 +342,7 @@ export class Server {
         key:       this._projectCipherKey.getSecretKey().toString('base64'),
         iv:        this._projectCipherKey.getIV().toString('base64'),
         defaultIV: (this._opts.deviceIV ?? this._projectCipherKey.getIV()).toString('base64'),
-        pin:       (this._opts.pin ?? Buffer.alloc(0)).toString('base64'),
+        pin:       this._opts.pin.toString('base64'),
       };
       writeFileSync(keysPath, JSON.stringify(data), 'utf8');
     } catch (error) {
@@ -485,15 +387,22 @@ export class Server {
     this._tftpServer = null;
   }
 
-  close(): void {
+  /** Stop serving, then halt Lua (the close hooks flush STORAGE.DAT). */
+  async close(): Promise<void> {
     this._closed = true;
     this._stopTftp();
-    this._vs.close();
-    this._luaThread?.close();
     this._broadcastSocket?.close();
     this._commandSocket?.close();
     this._responseSocket?.close();
+    await this._luaHost.halt();
   }
+}
+
+/** Port of firmware udp_server.c request_frame: `req…`, or a keyed discovery / set_key. */
+function isRequestFrame(decrypted: Buffer): boolean {
+  return decrypted.subarray(0, 3).toString('latin1') === 'req'
+    || DiscoverCLUsCommand.requestMatches(decrypted)
+    || SetKeyCommand.requestMatches(decrypted);
 }
 
 function bindSocket(socket: dgram.Socket, address: string, port: number): Promise<void> {

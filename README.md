@@ -47,13 +47,16 @@ Dowolny izolowany konwerter USB-RS485 powinien działać (np. na chipie CH340, C
 ### Instalacja
 
 ```bash
+git clone --recurse-submodules <url>   # lub w istniejącym klonie: git submodule update --init
 npm ci
+npm run build        # biblioteka i narzędzia; submoduł niepotrzebny
+npm run build:vclu   # dodatkowo Lua z firmware (external/clu-esp32) do dist/vclu/lua/ — dla vclu
 ```
 
 ### Użycie jako biblioteki
 
 `opengr8on-node/client` to wejście tylko po stronie klienta (UDP/TFTP do CLU, `.omp`, XML-e
-interfejsów). Nie ładuje `tfbus` (serialport), `vclu` (wasmoon, mqtt) ani serwerów MCP, więc nadaje
+interfejsów). Nie ładuje `tfbus` (serialport), `vclu` (Lua wasm, mqtt) ani serwerów MCP, więc nadaje
 się do bundlowania (np. rozszerzenie VS Code). Zależności: `fast-xml-parser`, `adm-zip`.
 
 ```ts
@@ -305,13 +308,16 @@ Any isolated USB-RS485 adapter works (CH340, CP2102, FT232-based, etc.). The por
 ### Install
 
 ```bash
+git clone --recurse-submodules <url>   # or, in an existing clone: git submodule update --init
 npm ci
+npm run build        # library and tools; no submodule needed
+npm run build:vclu   # also copies the firmware Lua (external/clu-esp32) into dist/vclu/lua/ — for vclu
 ```
 
 ### Library use
 
 `opengr8on-node/client` is a client-only entry point (UDP/TFTP to CLUs, `.omp` projects, interface
-XMLs). It does not load `tfbus` (serialport), `vclu` (wasmoon, mqtt) or the MCP servers, so it can
+XMLs). It does not load `tfbus` (serialport), `vclu` (Lua wasm, mqtt) or the MCP servers, so it can
 be bundled (e.g. into a VS Code extension). Runtime deps: `fast-xml-parser`, `adm-zip`.
 
 ```ts

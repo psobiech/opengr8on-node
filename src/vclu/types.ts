@@ -42,11 +42,6 @@ export interface IVirtualCLU extends IVirtualObject {
   triggerEvent(address: number, onCompleted?: () => void): boolean;
 }
 
-export type WorkerMessage =
-  | { type: 'started' }
-  | { type: 'clientReport'; addr: string; port: number; sessionId: number; response: string }
-  | { type: 'error'; kind: 'notFound' | 'scriptError'; message: string };
-
 export interface IVirtualSystem {
   readonly localAddress: string | undefined;
   getObject(name: string): IVirtualObject | null;

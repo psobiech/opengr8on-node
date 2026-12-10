@@ -32,17 +32,17 @@
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "build": "tsc",
+    "build:vclu": "tsc && node scripts/copy-vclu-lua.mjs",
     "prune": "rm -rf dist node_modules",
     "test": "node --test --test-timeout=10000 'test/CipherKey.test.js' 'test/client.test.js' 'test/clu/**/*.test.js' 'test/commands/**/*.test.js' 'test/device/**/*.test.js' 'test/parsers/CLUDataTypeEnum.test.js' 'test/parsers/enums.test.js' 'test/parsers/InterfaceRegistry.test.js' 'test/parsers/OmpProject.test.js' 'test/tfbus/**/*.test.js' 'test/util/**/*.test.js' 'test/vclu/**/*.test.js'",
     "test:full": "node --test --test-timeout=10000 'test/**/*.test.js'"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
     "adm-zip": "0.6.1",
     "fast-xml-parser": "5.11.2",
-    "serialport": "13.0.0",
     "mqtt": "5.16.1",
-    "wasmoon": "1.16.0",
-    "@modelcontextprotocol/sdk": "1.32.1"
+    "serialport": "13.0.0"
   },
   "devDependencies": {
     "@types/node": "26.6.5",

@@ -1,9 +1,12 @@
+// Tests named '[drop D4] …' pin Java-vCLU behaviour that decision D4 (TODO.md) drops: CLU
+// features 20..25 / methods 20, 21, 30 / event 20 (MQTT), MqttTopic (class 999) and the HA
+// discovery of RemoteCLU. They are deleted together with that code.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { MqttTopic, MQTT_TOPIC_FEATURES, MQTT_TOPIC_METHODS, MQTT_TOPIC_EVENTS } from '../../dist/vclu/MqttTopic.js';
 
-describe('MqttTopic', () => {
+describe('[drop D4] MqttTopic', () => {
   it('INDEX is 999', () => {
     assert.equal(MqttTopic.INDEX, 999);
   });

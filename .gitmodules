@@ -1,0 +1,3 @@
+[submodule "external/clu-esp32"]
+	path = external/clu-esp32
+	url = ../opengr8on-clu-esp32.git

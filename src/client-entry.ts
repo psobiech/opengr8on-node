@@ -1,5 +1,5 @@
 // Client-side entry point: talk to CLUs over UDP/TFTP and read OM projects / interface XMLs.
-// Unlike the root index it does not pull in tfbus (serialport), vclu (wasmoon, mqtt) or the MCP
+// Unlike the root index it does not pull in tfbus (serialport), vclu (Lua wasm, mqtt) or the MCP
 // servers, so it can be bundled into hosts like a VS Code extension.
 // Runtime deps: Node builtins, fast-xml-parser, adm-zip.
 export { CipherKey } from './CipherKey.js';

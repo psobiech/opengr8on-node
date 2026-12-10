@@ -9,21 +9,17 @@
  *   runtime/root/              — TFTP root, serves files to CLU clients
  *   runtime/root/a/CONFIG.JSON — device config (auto-generated on first run)
  *   runtime/root/a/config.txt  — device config in hex text format
- *   runtime/root/a/MAIN.LUA   — main Lua script (required for Lua mode)
- *   runtime/root/a/EMERGNCY.LUA — emergency Lua fallback
+ *   runtime/root/a/MAIN.LUA   — main Lua script (uploaded by OM; without it the Lua VM idles)
+ *   runtime/root/a/EMERGNCY.LUA — runs when MAIN.LUA fails (kept as BAD_M.LUA)
  *   runtime/project.omp        — Grenton project file (optional)
  */
 
 import { resolve, join } from 'node:path';
-import { existsSync, copyFileSync, mkdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync } from 'node:fs';
 
 import { readOrGenerateKeys, readOrGenerateDeviceConfig } from '../dist/vclu/Config.js';
 import { getLocalIPv4Interfaces, getInterfaceByName, getInterfaceByAddress } from '../dist/util/networkInterfaces.js';
 import { Server } from '../dist/vclu/Server.js';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const runtimeDirectory = resolve(process.cwd(), 'runtime');
 const rootDirectory    = join(runtimeDirectory, 'root');
@@ -58,15 +54,6 @@ console.info(`[vclu] Interface: ${networkInterface.name} (${networkInterface.add
 const deviceConfig = readOrGenerateDeviceConfig(aDriveDirectory, networkInterface.mac);
 console.info(`[vclu] Serial number: ${deviceConfig.sn.toString(16).padStart(8, '0')}`);
 
-// ── Emergency Lua fallback ────────────────────────────────────────────────────
-const emergencyDst = join(aDriveDirectory, 'EMERGNCY.LUA');
-if (!existsSync(emergencyDst)) {
-  const emergencySrc = resolve(__dirname, '../runtime/root/a/EMERGNCY.LUA');
-  if (existsSync(emergencySrc)) {
-    copyFileSync(emergencySrc, emergencyDst);
-  }
-}
-
 // ── Project registry ──────────────────────────────────────────────────────────
 const projectOmpPath = join(runtimeDirectory, 'project.omp');
 
@@ -80,7 +67,6 @@ const server = new Server({
   projectIV:        keys.iv,
   deviceIV:         keys.defaultIV,
   pin:              keys.pin,
-  mainLuaPath:      existsSync(join(aDriveDirectory, 'MAIN.LUA')) ? join(aDriveDirectory, 'MAIN.LUA') : undefined,
   projectOmpPath:   existsSync(projectOmpPath) ? projectOmpPath : undefined,
 });
 
@@ -91,8 +77,8 @@ process.on('SIGTERM', shutdown);
 
 console.info('[vclu] Running. Press Ctrl+C to stop.');
 
-function shutdown() {
+async function shutdown() {
   console.info('[vclu] Shutting down...');
-  server.close();
+  await server.close(); // halts Lua: the close hooks flush STORAGE.DAT
   process.exit(0);
 }

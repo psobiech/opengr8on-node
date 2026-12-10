@@ -1,3 +1,6 @@
+// Tests named '[drop D4] …' pin Java-vCLU behaviour that decision D4 (TODO.md) drops: CLU
+// features 20..25 / methods 20, 21, 30 / event 20 (MQTT), MqttTopic (class 999) and the HA
+// discovery of RemoteCLU. They are deleted together with that code.
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -22,6 +25,9 @@ describe('VirtualCLU constants', () => {
   it('CLU_EVENTS values', () => {
     assert.equal(CLU_EVENTS.INIT, 0);
     assert.equal(CLU_EVENTS.TIME_CHANGE, 13);
+  });
+
+  it('[drop D4] CLU_EVENTS.MQTT_RECEIVE_VALUE is 20', () => {
     assert.equal(CLU_EVENTS.MQTT_RECEIVE_VALUE, 20);
   });
 });
@@ -125,38 +131,38 @@ describe('VirtualCLU features', () => {
     assert.ok(Math.abs(hour - utcHour) <= 1, `hour=${hour}, utcHour=${utcHour}`);
   });
 
-  it('MQTT_URL defaults to ssl://localhost:8883', () => {
+  it('[drop D4] MQTT_URL defaults to ssl://localhost:8883', () => {
     clu = makeClu();
     assert.equal(clu.get(CLU_FEATURES.MQTT_URL), 'ssl://localhost:8883');
   });
 
-  it('USE_MQTT defaults to false', () => {
+  it('[drop D4] USE_MQTT defaults to false', () => {
     clu = makeClu();
     assert.equal(clu.get(CLU_FEATURES.USE_MQTT), false);
   });
 
-  it('MQTT_CONNECTION defaults to false', () => {
+  it('[drop D4] MQTT_CONNECTION defaults to false', () => {
     clu = makeClu();
     assert.equal(clu.get(CLU_FEATURES.MQTT_CONNECTION), false);
   });
 
-  it('MQTT_DISCOVERY defaults to false', () => {
+  it('[drop D4] MQTT_DISCOVERY defaults to false', () => {
     clu = makeClu();
     assert.equal(clu.get(CLU_FEATURES.MQTT_DISCOVERY), false);
   });
 
-  it('MQTT_DISCOVERY_PREFIX defaults to homeassistant', () => {
+  it('[drop D4] MQTT_DISCOVERY_PREFIX defaults to homeassistant', () => {
     clu = makeClu();
     assert.equal(clu.get(CLU_FEATURES.MQTT_DISCOVERY_PREFIX), 'homeassistant');
   });
 
-  it('MQTT_MESSAGE defaults to null', () => {
+  it('[drop D4] MQTT_MESSAGE defaults to null', () => {
     clu = makeClu();
     assert.equal(clu.get(CLU_FEATURES.MQTT_MESSAGE), null);
   });
 });
 
-describe('VirtualCLU setMqttConnected / isMqttEnabled / getMqttUrl', () => {
+describe('[drop D4] VirtualCLU setMqttConnected / isMqttEnabled / getMqttUrl', () => {
   let clu;
   afterEach(() => clu?.close());
 

@@ -1,3 +1,6 @@
+// Tests named '[drop D4] …' pin Java-vCLU behaviour that decision D4 (TODO.md) drops: CLU
+// features 20..25 / methods 20, 21, 30 / event 20 (MQTT), MqttTopic (class 999) and the HA
+// discovery of RemoteCLU. They are deleted together with that code.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -14,25 +17,25 @@ import {
   mqttDiscoveryNumberFloat,
 } from '../../dist/vclu/MqttDiscovery.js';
 
-describe('MQTT_AVAILABILITY_TOPIC', () => {
+describe('[drop D4] MQTT_AVAILABILITY_TOPIC', () => {
   it('is opengr8on/available', () => {
     assert.equal(MQTT_AVAILABILITY_TOPIC, 'opengr8on/available');
   });
 });
 
-describe('mqttRootTopic', () => {
+describe('[drop D4] mqttRootTopic', () => {
   it('format: opengr8on/clu/{clu}/object/{obj}', () => {
     assert.equal(mqttRootTopic('CLU1', 'DIM1'), 'opengr8on/clu/CLU1/object/DIM1');
   });
 });
 
-describe('mqttCluRootTopic', () => {
+describe('[drop D4] mqttCluRootTopic', () => {
   it('format: opengr8on/clu/{clu}', () => {
     assert.equal(mqttCluRootTopic('MY_CLU'), 'opengr8on/clu/MY_CLU');
   });
 });
 
-describe('mqttDiscoveryTopic', () => {
+describe('[drop D4] mqttDiscoveryTopic', () => {
   it('format: {prefix}/{integration}/{uniqueId}/config', () => {
     assert.equal(
       mqttDiscoveryTopic('homeassistant', 'sensor', 'my_sensor'),
@@ -41,12 +44,12 @@ describe('mqttDiscoveryTopic', () => {
   });
 });
 
-describe('MQTT_ORIGIN', () => {
+describe('[drop D4] MQTT_ORIGIN', () => {
   it('has name opengr8on', () => assert.equal(MQTT_ORIGIN.name, 'opengr8on'));
   it('has url field', () => assert.ok(typeof MQTT_ORIGIN.url === 'string' && MQTT_ORIGIN.url.length > 0));
 });
 
-describe('common base fields', () => {
+describe('[drop D4] common base fields', () => {
   const root = mqttRootTopic('CLU1', 'OBJ1');
   const sensor = mqttDiscoverySensor('My Sensor', 'uid1', root);
 
@@ -71,7 +74,7 @@ describe('common base fields', () => {
   });
 });
 
-describe('mqttDiscoverySensor', () => {
+describe('[drop D4] mqttDiscoverySensor', () => {
   const root = mqttRootTopic('CLU1', 'Sensor1');
 
   it('no opts → device_class and unit undefined', () => {
@@ -96,7 +99,7 @@ describe('mqttDiscoverySensor', () => {
   });
 });
 
-describe('mqttDiscoveryLight', () => {
+describe('[drop D4] mqttDiscoveryLight', () => {
   const root = mqttRootTopic('CLU1', 'Light1');
   const discovery = mqttDiscoveryLight('Light', 'uid', root, ['brightness']);
 
@@ -113,7 +116,7 @@ describe('mqttDiscoveryLight', () => {
   });
 });
 
-describe('mqttDiscoveryButton', () => {
+describe('[drop D4] mqttDiscoveryButton', () => {
   const root = mqttRootTopic('CLU1', 'Btn1');
   const discovery = mqttDiscoveryButton('Button', 'uid', root);
 
@@ -122,7 +125,7 @@ describe('mqttDiscoveryButton', () => {
   });
 });
 
-describe('mqttDiscoveryShutter', () => {
+describe('[drop D4] mqttDiscoveryShutter', () => {
   const root = mqttRootTopic('CLU1', 'Shutter1');
   const discovery = mqttDiscoveryShutter('Shutter', 'uid', root);
 
@@ -143,7 +146,7 @@ describe('mqttDiscoveryShutter', () => {
   });
 });
 
-describe('mqttDiscoveryNumberInteger', () => {
+describe('[drop D4] mqttDiscoveryNumberInteger', () => {
   const root = mqttRootTopic('CLU1', 'Num1');
   const discovery = mqttDiscoveryNumberInteger('Number', 'uid', root, 0, 100);
 
@@ -161,7 +164,7 @@ describe('mqttDiscoveryNumberInteger', () => {
   });
 });
 
-describe('mqttDiscoveryNumberFloat', () => {
+describe('[drop D4] mqttDiscoveryNumberFloat', () => {
   const root = mqttRootTopic('CLU1', 'Float1');
   const discovery = mqttDiscoveryNumberFloat('Float', 'uid', root, 0.0, 1.0);
 
